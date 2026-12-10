@@ -5,6 +5,7 @@
 
 #include "doc.h"
 #include "platform.h"
+#include "jpeg.h"
 #include "render.h"
 #include "ornament.h"
 #include "magic.h"
@@ -34,9 +35,10 @@ extern void glfwSetWindowShouldClose(void *window, int value);
 #define BOTTOM_H 40
 
 typedef enum { PANEL_DESIGN, PANEL_TEMPLATES, PANEL_ELEMENTS, PANEL_CLIPART, PANEL_TEXT, PANEL_IMAGES, PANEL_LAYERS, PANEL_COUNT } PanelId;
-typedef enum { POP_NONE, POP_FILE, POP_EXPORT, POP_COLOR, POP_FONT, POP_EFFECT } PopupId;
+typedef enum { POP_NONE, POP_FILE, POP_EXPORT, POP_COLOR, POP_FONT, POP_EFFECT, POP_ADJUST, POP_STYLES, POP_WEIGHT } PopupId;
 typedef enum { MODAL_NONE, MODAL_NEW, MODAL_SAVE_TEMPLATE, MODAL_SVG } ModalId;
 typedef enum { DRAG_NONE, DRAG_MOVE, DRAG_RESIZE, DRAG_ROTATE, DRAG_PAN } DragMode;
+enum { IT_NONE, IT_CROP, IT_CIRCLE, IT_ERASE };
 typedef enum { COLOR_FILL, COLOR_STROKE, COLOR_BG, COLOR_EFFECT, COLOR_PEN, COLOR_BTEXT } ColorTarget;
 
 typedef struct { const char *name; int w, h; } SizePreset;
@@ -121,6 +123,12 @@ static struct {
     char svgPath[2048];     // SVG esperando a que elijas "entero" o "por partes"
     Vector2 svgAt;
     char customW[16], customH[16];
+
+    int imgTool;            // editando la imagen: recortar, recorte redondo o borrador
+    Vector2 cropA, cropB;   // recuadro del recorte (medidas del lienzo, desde el centro de la imagen, sin girar)
+    Vector2 cropA0, cropB0, cropGrab;
+    int cropDrag;           // 0 nada, 1 recuadro nuevo, 2 mover, 10+ asa
+    bool cropFree;          // recorte redondo: óvalo en vez de círculo
 
     double lastClickTime;
     int lastClickSel;
@@ -222,9 +230,15 @@ static void stop_editing(void)
     A.editPushed = false;
 }
 
+static void img_tool_stop(void);
+static void eraser_commit(void);
+static Rectangle popup_place(Rectangle anchor, float w, float h);
+static void popup_card(Rectangle r);
+static void open_popup(PopupId p, Rectangle anchor);
+
 static void select_index(int i)
 {
-    if (i != A.sel) { stop_editing(); A.wand = false; A.fixText = false; A.boxDrag = false; }
+    if (i != A.sel) { stop_editing(); A.wand = false; A.fixText = false; A.boxDrag = false; img_tool_stop(); }
     if (i >= 0) A.penMode = false;
     A.sel = i;
     multi_clear();
@@ -244,6 +258,7 @@ static void select_many(const bool *on)
 static void after_history_change(void)
 {
     stop_editing();
+    img_tool_stop();
     multi_clear();
     if (A.sel >= A.doc.count) A.sel = -1;
     A.dirty = true;
@@ -278,6 +293,7 @@ static bool save_to(const char *path)
     strncpy(p, path, sizeof(p) - 1);
     p[sizeof(p) - 1] = 0;
     ensure_ext(p, sizeof(p), ".lienzo");
+    eraser_commit();
     if (!doc_save(&A.doc, p)) {
         plat_message(APP_NAME, "No se ha podido guardar el diseño. Comprueba que la carpeta existe y que tienes permiso.");
         return false;
@@ -1212,6 +1228,679 @@ static void wand_box(int index, bool asText)
         A.sel = index;
         toast("Parte separada: ya la puedes mover. Rodea otra o pulsa Esc para terminar.");
     }
+}
+
+// ---- Editar imagen: recortar (rectángulo o redondo), borrador y brillo / contraste / color ----
+// El brillo, el contraste y el color no cambian la foto: se aplican al dibujarla (render.c).
+// Recortar y borrar sí crean una imagen nueva (Ctrl + Z vuelve a la de antes).
+
+static Image g_erImg, g_erOrig;      // la imagen que se está borrando y cómo era al empezar
+static int g_erAsset = -1;           // imagen nueva donde se borra (se crea con el primer trazo)
+static bool g_erDown, g_erRestore, g_erChanged;
+static float g_erSize = 20;          // radio del pincel, en medidas del lienzo
+static Vector2 g_erLast;
+#define ER_UNDO 8
+static Image g_erUndo[ER_UNDO];
+static int g_erUndoN;
+
+static bool img_load(int asset, Image *out)
+{
+    if (asset < 0 || asset >= g_assetCount) return false;
+    Image img = LoadImageFromMemory(".png", g_assets[asset].png, g_assets[asset].pngSize);
+    if (!img.data) return false;
+    ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    *out = img;
+    return true;
+}
+
+// Guarda lo borrado dentro de la imagen (para guardar el diseño o al terminar)
+static void eraser_commit(void)
+{
+    if (g_erAsset >= 0 && g_erChanged && g_erImg.data) {
+        asset_replace_image(g_erAsset, g_erImg);
+        g_erChanged = false;
+    }
+}
+
+static void eraser_free(void)
+{
+    if (g_erImg.data) UnloadImage(g_erImg);
+    if (g_erOrig.data) UnloadImage(g_erOrig);
+    for (int i = 0; i < g_erUndoN; i++) UnloadImage(g_erUndo[i]);
+    g_erImg = (Image){ 0 };
+    g_erOrig = (Image){ 0 };
+    g_erUndoN = 0;
+    g_erAsset = -1;
+    g_erDown = false;
+    g_erChanged = false;
+}
+
+static void img_tool_stop(void)
+{
+    if (A.imgTool == IT_ERASE) { eraser_commit(); eraser_free(); }
+    A.imgTool = IT_NONE;
+    A.cropDrag = 0;
+}
+
+static void img_tool_begin(int tool)
+{
+    Element *e = selected();
+    if (!e || e->type != EL_IMAGE || e->locked) return;
+    img_tool_stop();
+    A.wand = false;
+    A.fixText = false;
+    A.boxDrag = false;
+    A.ocrMode = false;
+    A.popup = POP_NONE;
+    A.imgTool = tool;
+    A.cropDrag = 0;
+    if (tool == IT_CROP) {
+        A.cropA = (Vector2){ -e->w / 2, -e->h / 2 };
+        A.cropB = (Vector2){ e->w / 2, e->h / 2 };
+        toast("Mueve las esquinas, o arrastra sobre la imagen, para elegir lo que se queda");
+    } else if (tool == IT_CIRCLE) {
+        float r = fminf(e->w, e->h) * 0.45f;
+        A.cropA = (Vector2){ -r, -r };
+        A.cropB = (Vector2){ r, r };
+        toast("Mueve el círculo y sus esquinas para elegir lo que se queda");
+    } else if (tool == IT_ERASE) {
+        if (!img_load(e->asset, &g_erImg)) { A.imgTool = IT_NONE; return; }
+        g_erOrig = ImageCopy(g_erImg);
+        g_erSize = fmaxf(e->w, e->h) * 0.04f;
+        g_erRestore = false;
+        toast("Pasa el ratón con el botón pulsado por lo que quieras borrar");
+    }
+}
+
+// ---- Recortar ----
+
+static Vector2 crop_clamp(const Element *e, Vector2 l)
+{
+    return (Vector2){ fmaxf(-e->w / 2, fminf(e->w / 2, l.x)), fmaxf(-e->h / 2, fminf(e->h / 2, l.y)) };
+}
+
+// Punto k del recuadro de recorte (las mismas 8 posiciones que las asas normales)
+static Vector2 crop_handle(int k)
+{
+    float cx = (A.cropA.x + A.cropB.x) / 2, cy = (A.cropA.y + A.cropB.y) / 2;
+    return (Vector2){ HX[k] < 0 ? A.cropA.x : HX[k] > 0 ? A.cropB.x : cx, HY[k] < 0 ? A.cropA.y : HY[k] > 0 ? A.cropB.y : cy };
+}
+
+static bool crop_handle_on(int k)
+{
+    if (A.imgTool == IT_CIRCLE && !A.cropFree) return HX[k] != 0 && HY[k] != 0;
+    return true;
+}
+
+static int crop_handle_at(const Element *e, Vector2 screen)
+{
+    for (int k = 0; k < 8; k++) {
+        if (!crop_handle_on(k)) continue;
+        Vector2 s = GetWorldToScreen2D(to_world(e, crop_handle(k)), A.cam);
+        if (Vector2Distance(s, screen) <= 14) return k;
+    }
+    return -1;
+}
+
+// Recuadro desde el punto fijo f hasta p; en el redondo, cuadrado (círculo) si no es óvalo
+static void crop_from(const Element *e, Vector2 f, Vector2 p, bool keepX, bool keepY)
+{
+    p = crop_clamp(e, p);
+    if (A.imgTool == IT_CIRCLE && !A.cropFree && !keepX && !keepY) {
+        float dx = p.x - f.x, dy = p.y - f.y;
+        float s = fmaxf(fabsf(dx), fabsf(dy));
+        float sx = dx < 0 ? -1.0f : 1.0f, sy = dy < 0 ? -1.0f : 1.0f;
+        // Que no se salga de la imagen
+        float roomX = sx > 0 ? e->w / 2 - f.x : f.x + e->w / 2;
+        float roomY = sy > 0 ? e->h / 2 - f.y : f.y + e->h / 2;
+        s = fminf(s, fminf(roomX, roomY));
+        p = (Vector2){ f.x + sx * s, f.y + sy * s };
+    }
+    Vector2 a = { fminf(f.x, p.x), fminf(f.y, p.y) }, b = { fmaxf(f.x, p.x), fmaxf(f.y, p.y) };
+    if (keepX) { a.x = A.cropA0.x; b.x = A.cropB0.x; }
+    if (keepY) { a.y = A.cropA0.y; b.y = A.cropB0.y; }
+    float minS = 6 / A.cam.zoom;
+    if (b.x - a.x < minS || b.y - a.y < minS) return;
+    A.cropA = a;
+    A.cropB = b;
+}
+
+static void crop_input(Element *e, bool over, Vector2 w)
+{
+    Vector2 m = GetMousePosition();
+    Vector2 l = to_local(e, w);
+    int h = crop_handle_at(e, m);
+    bool inside = l.x >= A.cropA.x && l.x <= A.cropB.x && l.y >= A.cropA.y && l.y <= A.cropB.y;
+    bool full = A.cropB.x - A.cropA.x >= e->w - 0.5f && A.cropB.y - A.cropA.y >= e->h - 0.5f;
+    if (over && A.cropDrag == 0) {
+        if (h >= 0) SetMouseCursor((HX[h] == 0) ? MOUSE_CURSOR_RESIZE_NS : (HY[h] == 0) ? MOUSE_CURSOR_RESIZE_EW : MOUSE_CURSOR_RESIZE_ALL);
+        else if (inside && !full) SetMouseCursor(MOUSE_CURSOR_RESIZE_ALL);
+        else SetMouseCursor(MOUSE_CURSOR_CROSSHAIR);
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            A.cropA0 = A.cropA;
+            A.cropB0 = A.cropB;
+            A.cropGrab = l;
+            if (h >= 0) A.cropDrag = 10 + h;
+            else if (inside && !full) A.cropDrag = 2;
+            else { A.cropDrag = 1; A.cropGrab = crop_clamp(e, l); }
+        }
+    }
+    if (A.cropDrag == 0) return;
+    if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) { A.cropDrag = 0; return; }
+    if (A.cropDrag == 1) {
+        crop_from(e, A.cropGrab, l, false, false);
+    } else if (A.cropDrag == 2) {
+        float dx = l.x - A.cropGrab.x, dy = l.y - A.cropGrab.y;
+        float bw = A.cropB0.x - A.cropA0.x, bh = A.cropB0.y - A.cropA0.y;
+        float nx = fmaxf(-e->w / 2, fminf(e->w / 2 - bw, A.cropA0.x + dx));
+        float ny = fmaxf(-e->h / 2, fminf(e->h / 2 - bh, A.cropA0.y + dy));
+        A.cropA = (Vector2){ nx, ny };
+        A.cropB = (Vector2){ nx + bw, ny + bh };
+    } else {
+        int k = A.cropDrag - 10;
+        // El punto fijo es el contrario al asa
+        Vector2 f = { HX[k] < 0 ? A.cropB0.x : A.cropA0.x, HY[k] < 0 ? A.cropB0.y : A.cropA0.y };
+        crop_from(e, f, l, HX[k] == 0, HY[k] == 0);
+    }
+}
+
+// Deja solo lo que hay dentro del recuadro (o del círculo)
+static void crop_apply(void)
+{
+    Element *e = selected();
+    if (!e || e->type != EL_IMAGE) { img_tool_stop(); return; }
+    Image img;
+    if (!img_load(e->asset, &img)) { img_tool_stop(); return; }
+    float sx = img.width / e->w, sy = img.height / e->h;
+    int x0 = (int)floorf((A.cropA.x + e->w / 2) * sx), y0 = (int)floorf((A.cropA.y + e->h / 2) * sy);
+    int x1 = (int)ceilf((A.cropB.x + e->w / 2) * sx), y1 = (int)ceilf((A.cropB.y + e->h / 2) * sy);
+    x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0;
+    x1 = x1 > img.width ? img.width : x1; y1 = y1 > img.height ? img.height : y1;
+    if (x1 - x0 < 2 || y1 - y0 < 2) { UnloadImage(img); toast("El recorte es demasiado pequeño"); return; }
+    bool round = A.imgTool == IT_CIRCLE;
+    if (!round && x0 == 0 && y0 == 0 && x1 == img.width && y1 == img.height) {
+        UnloadImage(img);
+        img_tool_stop();
+        toast("No has cambiado nada. Mueve las esquinas para recortar.");
+        return;
+    }
+    ImageCrop(&img, (Rectangle){ (float)x0, (float)y0, (float)(x1 - x0), (float)(y1 - y0) });
+    if (round) {
+        // Lo de fuera del óvalo, transparente (con el borde suave)
+        unsigned char *px = (unsigned char *)img.data;
+        float rx = img.width / 2.0f, ry = img.height / 2.0f, rmin = fminf(rx, ry);
+        for (int y = 0; y < img.height; y++)
+            for (int x = 0; x < img.width; x++) {
+                float dx = (x + 0.5f - rx) / rx, dy = (y + 0.5f - ry) / ry;
+                float d = (sqrtf(dx * dx + dy * dy) - 1) * rmin;   // píxeles fuera del borde
+                float k = fmaxf(0, fminf(1, 0.5f - d));
+                unsigned char *p = px + ((size_t)y * img.width + x) * 4;
+                p[3] = (unsigned char)(p[3] * k);
+            }
+    }
+    int id = asset_add_image(img);
+    UnloadImage(img);
+    if (id < 0) { toast("No caben más imágenes en este diseño"); return; }
+    begin_change();
+    e = selected();
+    // Recuadro final en medidas del lienzo (ajustado a los píxeles)
+    Vector2 la = { x0 / sx - e->w / 2, y0 / sy - e->h / 2 }, lb = { x1 / sx - e->w / 2, y1 / sy - e->h / 2 };
+    Vector2 c = to_world(e, (Vector2){ (la.x + lb.x) / 2, (la.y + lb.y) / 2 });
+    e->asset = id;
+    e->w = lb.x - la.x;
+    e->h = lb.y - la.y;
+    e->x = c.x - e->w / 2;
+    e->y = c.y - e->h / 2;
+    e->roundness = round ? 1 : 0;   // el borde de la imagen, redondo también
+    img_tool_stop();
+    toast(round ? "Recortada en redondo. Ctrl + Z para deshacer." : "Recortada. Ctrl + Z para deshacer.");
+}
+
+// ---- Borrador ----
+
+static void eraser_dab(const Element *e, Vector2 l)
+{
+    int W = g_erImg.width, H = g_erImg.height;
+    float sx = W / e->w, sy = H / e->h;
+    float px = (l.x + e->w / 2) * sx, py = (l.y + e->h / 2) * sy;
+    float rx = fmaxf(0.5f, g_erSize * sx), ry = fmaxf(0.5f, g_erSize * sy);
+    int x0 = (int)fmaxf(0, floorf(px - rx)), x1 = (int)fminf(W - 1, ceilf(px + rx));
+    int y0 = (int)fmaxf(0, floorf(py - ry)), y1 = (int)fminf(H - 1, ceilf(py + ry));
+    unsigned char *d = (unsigned char *)g_erImg.data;
+    const unsigned char *o = (const unsigned char *)g_erOrig.data;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            float dx = (x + 0.5f - px) / rx, dy = (y + 0.5f - py) / ry;
+            float r = sqrtf(dx * dx + dy * dy);
+            if (r >= 1) continue;
+            float k = r < 0.7f ? 1 : (1 - r) / 0.3f;   // el borde del pincel, suave
+            size_t i = ((size_t)y * W + x) * 4 + 3;
+            if (!g_erRestore) {
+                unsigned char na = (unsigned char)(d[i] * (1 - k));
+                if (na < d[i]) { d[i] = na; g_erChanged = true; }
+            } else {
+                unsigned char na = (unsigned char)(o[i] * k);
+                if (na > d[i]) { d[i] = na; g_erChanged = true; }
+            }
+        }
+}
+
+static void eraser_line(const Element *e, Vector2 a, Vector2 b)
+{
+    float len = Vector2Distance(a, b);
+    float step = fmaxf(0.5f, g_erSize * 0.3f);
+    int n = (int)(len / step) + 1;
+    for (int i = 1; i <= n; i++) eraser_dab(e, Vector2Lerp(a, b, (float)i / n));
+}
+
+static void eraser_show(void)
+{
+    if (g_erAsset < 0) return;
+    Texture2D *t = &g_assets[g_erAsset].tex;
+    if (t->width != g_erImg.width || t->height != g_erImg.height) return;
+    UpdateTexture(*t, g_erImg.data);
+    GenTextureMipmaps(t);
+}
+
+static void eraser_undo(void)
+{
+    if (g_erUndoN == 0) { toast("No hay más trazos que deshacer"); return; }
+    Image prev = g_erUndo[--g_erUndoN];
+    UnloadImage(g_erImg);
+    g_erImg = prev;
+    g_erChanged = true;
+    eraser_show();
+}
+
+static void eraser_press(Element *e, Vector2 l);
+
+static void eraser_input(Element *e, bool over, Vector2 w)
+{
+    Vector2 l = to_local(e, w);
+    if (over && hit_element(e, w, g_erSize)) SetMouseCursor(MOUSE_CURSOR_CROSSHAIR);
+    if (over && !g_erDown && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) eraser_press(e, l);
+    if (g_erDown) {
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) { g_erDown = false; return; }
+        if (Vector2Distance(l, g_erLast) > 0.01f) {
+            eraser_line(e, g_erLast, l);
+            g_erLast = l;
+            eraser_show();
+        }
+    }
+}
+
+static void eraser_press(Element *e, Vector2 l)
+{
+    {
+        if (g_erAsset < 0) {
+            // Primer trazo: la imagen borrada es una nueva (Ctrl + Z al terminar vuelve a la original)
+            int id = asset_add_image_unique(g_erImg);
+            if (id < 0) { toast("No caben más imágenes en este diseño"); return; }
+            begin_change();
+            e = selected();
+            e->asset = id;
+            g_erAsset = id;
+        }
+        if (g_erUndoN == ER_UNDO) { UnloadImage(g_erUndo[0]); memmove(g_erUndo, g_erUndo + 1, sizeof(Image) * (ER_UNDO - 1)); g_erUndoN--; }
+        g_erUndo[g_erUndoN++] = ImageCopy(g_erImg);
+        g_erDown = true;
+        g_erLast = l;
+        eraser_dab(e, l);
+        eraser_show();
+        A.dirty = true;
+    }
+}
+
+static void img_tool_input(Element *e, bool over, Vector2 w)
+{
+    if (A.imgTool == IT_ERASE) eraser_input(e, over, w);
+    else crop_input(e, over, w);
+}
+
+// Triángulo en pantalla sin importar el sentido de los vértices
+static void tri_any(Vector2 a, Vector2 b, Vector2 c, Color col)
+{
+    float cr = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if (cr < 0) DrawTriangle(a, b, c, col); else DrawTriangle(a, c, b, col);
+}
+
+static void img_tool_draw(const Element *e)
+{
+#define SCR(v) GetWorldToScreen2D(to_world(e, (v)), A.cam)
+    if (A.imgTool == IT_ERASE) {
+        Vector2 m = GetMousePosition();
+        float r = g_erSize * A.cam.zoom;
+        DrawCircleLinesV(m, r, WHITE);
+        DrawCircleLinesV(m, r + 1, (Color){ 30, 30, 40, 200 });
+        return;
+    }
+    // Lo que se va a quitar, más oscuro
+    Color dark = { 20, 20, 35, 150 };
+    float hw = e->w / 2, hh = e->h / 2;
+    Vector2 a = A.cropA, b = A.cropB;
+    Vector2 strips[4][2] = {
+        { { -hw, -hh }, { hw, a.y } }, { { -hw, b.y }, { hw, hh } },
+        { { -hw, a.y }, { a.x, b.y } }, { { b.x, a.y }, { hw, b.y } },
+    };
+    for (int i = 0; i < 4; i++) {
+        Vector2 p0 = strips[i][0], p1 = strips[i][1];
+        if (p1.x - p0.x < 0.01f || p1.y - p0.y < 0.01f) continue;
+        Vector2 q0 = SCR(p0), q1 = SCR(((Vector2){ p1.x, p0.y })), q2 = SCR(p1), q3 = SCR(((Vector2){ p0.x, p1.y }));
+        tri_any(q0, q1, q2, dark);
+        tri_any(q0, q2, q3, dark);
+    }
+    Vector2 c = { (a.x + b.x) / 2, (a.y + b.y) / 2 };
+    float rx = (b.x - a.x) / 2, ry = (b.y - a.y) / 2;
+    if (A.imgTool == IT_CIRCLE) {
+        // Las cuatro esquinas que quedan fuera del óvalo
+        const int N = 64;
+        Vector2 prev = { 0 };
+        for (int i = 0; i <= N; i++) {
+            float t = (float)i / N * 2 * PI;
+            Vector2 p = { c.x + cosf(t) * rx, c.y + sinf(t) * ry };
+            if (i > 0) {
+                float tm = ((float)i - 0.5f) / N * 2 * PI;
+                Vector2 corner = { cosf(tm) >= 0 ? b.x : a.x, sinf(tm) >= 0 ? b.y : a.y };
+                tri_any(SCR(corner), SCR(prev), SCR(p), dark);
+                DrawLineEx(SCR(prev), SCR(p), 2, WHITE);
+            }
+            prev = p;
+        }
+    } else {
+        // Líneas de tercios (ayudan a encuadrar)
+        Color th = { 255, 255, 255, 110 };
+        for (int i = 1; i <= 2; i++) {
+            float fx = a.x + (b.x - a.x) * i / 3, fy = a.y + (b.y - a.y) * i / 3;
+            DrawLineEx(SCR(((Vector2){ fx, a.y })), SCR(((Vector2){ fx, b.y })), 1, th);
+            DrawLineEx(SCR(((Vector2){ a.x, fy })), SCR(((Vector2){ b.x, fy })), 1, th);
+        }
+    }
+    Vector2 corners[4] = { SCR(a), SCR(((Vector2){ b.x, a.y })), SCR(b), SCR(((Vector2){ a.x, b.y })) };
+    for (int i = 0; i < 4; i++) DrawLineEx(corners[i], corners[(i + 1) % 4], A.imgTool == IT_CIRCLE ? 1 : 2, A.imgTool == IT_CIRCLE ? (Color){ 255, 255, 255, 150 } : WHITE);
+    for (int k = 0; k < 8; k++) {
+        if (!crop_handle_on(k)) continue;
+        Vector2 s = SCR(crop_handle(k));
+        float r = (HX[k] != 0 && HY[k] != 0) ? 8 : 6;
+        DrawCircleV(s, r, WHITE);
+        DrawCircleLinesV(s, r, COL_ACCENT);
+    }
+#undef SCR
+}
+
+// ---- Ajustes y estilos (como los filtros de las apps de fotos del móvil) ----
+
+static bool img_adjusted(const Element *e)
+{
+    return e->brightness != 0 || e->contrast != 0 || e->saturation != 0 || e->warmth != 0 || e->sharpness != 0 || e->vignette != 0;
+}
+
+typedef struct { const char *name; float b, c, s, w, n, v; } ImgStyle;
+static const ImgStyle IMG_STYLES[] = {
+    { "Original",        0, 0, 0, 0, 0, 0 },
+    { "Vivo",            0.05f, 0.25f, 0.55f, 0.05f, 0.2f, 0 },
+    { "Cálido",          0.05f, 0.05f, 0.15f, 0.7f, 0, 0.15f },
+    { "Frío",            0, 0.1f, -0.1f, -0.7f, 0, 0 },
+    { "Antiguo",         0.05f, -0.2f, -0.45f, 0.55f, -0.2f, 0.5f },
+    { "Drama",           -0.05f, 0.55f, -0.25f, 0, 0.7f, 0.55f },
+    { "Suave",           0.12f, -0.3f, -0.1f, 0.1f, -0.6f, -0.25f },
+    { "Blanco y negro",  0, 0.15f, -1, 0, 0.2f, 0 },
+    { "Noir",            -0.08f, 0.65f, -1, 0, 0.4f, 0.7f },
+};
+#define IMG_STYLE_COUNT ((int)(sizeof(IMG_STYLES) / sizeof(IMG_STYLES[0])))
+
+static void img_apply_style(Element *e, const ImgStyle *st)
+{
+    e->brightness = st->b; e->contrast = st->c; e->saturation = st->s;
+    e->warmth = st->w; e->sharpness = st->n; e->vignette = st->v;
+}
+
+// Girar 90 grados (a la derecha) o voltear como en un espejo
+static void img_rotate_flip(bool rotate)
+{
+    Element *e = selected();
+    if (!e || e->type != EL_IMAGE || e->locked) return;
+    Image img;
+    if (!img_load(e->asset, &img)) return;
+    if (rotate) ImageRotateCW(&img); else ImageFlipHorizontal(&img);
+    int id = asset_add_image(img);
+    UnloadImage(img);
+    if (id < 0) { toast("No caben más imágenes en este diseño"); return; }
+    begin_change();
+    e = selected();
+    e->asset = id;
+    if (rotate) {
+        Vector2 c = el_center(e);
+        float t = e->w; e->w = e->h; e->h = t;
+        e->x = c.x - e->w / 2;
+        e->y = c.y - e->h / 2;
+    }
+}
+
+// ---- Tamaño y peso: menos píxeles y JPG para usarla en una web, mandarla, etc. ----
+
+static int g_wtWidth;          // ancho elegido en píxeles (0 = el de la imagen)
+static float g_wtQuality = 80; // calidad del JPG
+static bool g_wtPng;           // PNG (mantiene lo transparente) en vez de JPG
+static int g_wtBytes = -1;     // lo que pesará (calculado)
+static char g_wtKey[200];
+static double g_wtChanged;
+
+// La imagen tal como se ve (recorte, brillo, estilo...) con ese ancho
+static Image img_render_alone(const Element *e, int tw)
+{
+    int th = (int)roundf(tw * e->h / e->w);
+    if (th < 1) th = 1;
+    Document *tmp = (Document *)calloc(1, sizeof(Document));
+    if (!tmp) return (Image){ 0 };
+    doc_init(tmp, tw, th, BLANK);
+    Element c = *e;
+    c.strokeW *= tw / e->w;
+    c.x = 0; c.y = 0; c.w = (float)tw; c.h = (float)th;
+    c.rotation = 0;
+    c.visible = true;
+    tmp->el[0] = c;
+    tmp->count = 1;
+    Image img = render_to_image(tmp, 1.0f);
+    free(tmp);
+    return img;
+}
+
+static unsigned char *img_encode(const Element *e, int tw, bool png, int quality, int *size)
+{
+    Image img = img_render_alone(e, tw);
+    if (!img.data) return NULL;
+    unsigned char *out = NULL;
+    if (png) {
+        unsigned char *m = ExportImageToMemory(img, ".png", size);
+        if (m) { out = (unsigned char *)malloc(*size); memcpy(out, m, *size); MemFree(m); }
+    } else out = jpeg_encode(img, quality, size);
+    UnloadImage(img);
+    return out;
+}
+
+static int img_pixels_w(const Element *e)
+{
+    return (e->asset >= 0 && e->asset < g_assetCount) ? g_assets[e->asset].w : (int)e->w;
+}
+
+static void weight_text(int bytes, char *out, int max)
+{
+    if (bytes < 0) snprintf(out, max, "calculando...");
+    else if (bytes < 1024 * 1024) snprintf(out, max, "%d KB", (bytes + 1023) / 1024);
+    else snprintf(out, max, "%.1f MB", bytes / (1024.0 * 1024.0));
+}
+
+static void weight_save_file(void)
+{
+    Element *e = selected();
+    if (!e || e->type != EL_IMAGE) return;
+    int tw = g_wtWidth > 0 ? g_wtWidth : img_pixels_w(e);
+    char def[300];
+    snprintf(def, sizeof(def), "%s%s", e->text[0] ? e->text : "Imagen", g_wtPng ? ".png" : ".jpg");
+    const char *p = plat_save_dialog(g_wtPng ? "Guardar imagen PNG" : "Guardar imagen JPG", def, g_wtPng ? FILE_KIND_PNG : FILE_KIND_JPG);
+    if (!p) return;
+    char path[2048];
+    strncpy(path, p, sizeof(path) - 1);
+    path[sizeof(path) - 1] = 0;
+    if (!IsFileExtension(path, g_wtPng ? ".png;.PNG" : ".jpg;.jpeg;.JPG;.JPEG")) strncat(path, g_wtPng ? ".png" : ".jpg", sizeof(path) - strlen(path) - 1);
+    int size = 0;
+    unsigned char *data = img_encode(e, tw, g_wtPng, (int)g_wtQuality, &size);
+    bool ok = data && plat_write_file(path, data, size);
+    free(data);
+    char msg[400], w[32];
+    weight_text(size, w, sizeof(w));
+    if (ok) snprintf(msg, sizeof(msg), "Guardada: %s (%s)", GetFileName(path), w);
+    else snprintf(msg, sizeof(msg), "No se ha podido guardar la imagen");
+    toast(msg);
+}
+
+// Deja la imagen del diseño con menos píxeles (el archivo .lienzo pesa menos)
+static void weight_reduce_in_design(void)
+{
+    Element *e = selected();
+    if (!e || e->type != EL_IMAGE) return;
+    Image img;
+    if (!img_load(e->asset, &img)) return;
+    int tw = g_wtWidth;
+    if (tw <= 0 || tw >= img.width) { UnloadImage(img); return; }
+    ImageResize(&img, tw, (int)fmaxf(1, roundf((float)img.height * tw / img.width)));
+    int id = asset_add_image(img);
+    char msg[120];
+    snprintf(msg, sizeof(msg), "La imagen del diseño ahora tiene %d × %d píxeles", img.width, img.height);
+    UnloadImage(img);
+    if (id < 0) { toast("No caben más imágenes en este diseño"); return; }
+    begin_change();
+    selected()->asset = id;
+    g_wtWidth = 0;
+    toast(msg);
+}
+
+static void draw_weight_popup(Rectangle *rr)
+{
+    Element *e = selected();
+    if (!e || e->type != EL_IMAGE) { A.popup = POP_NONE; return; }
+    Rectangle r = popup_place(A.popupAnchor, 470, 320);
+    *rr = r;
+    popup_card(r);
+    int W = img_pixels_w(e), H = (e->asset >= 0 && e->asset < g_assetCount) ? g_assets[e->asset].h : (int)e->h;
+    if (g_wtWidth >= W) g_wtWidth = 0;
+    int tw = g_wtWidth > 0 ? g_wtWidth : W;
+    int th = (int)roundf(tw * e->h / e->w);
+    ui_text_bold("Tamaño y peso de la imagen", r.x + 18, r.y + 14, 18, COL_TEXT);
+    char t[160];
+    snprintf(t, sizeof(t), "Ahora tiene %d × %d píxeles", W, H);
+    ui_text(t, r.x + 18, r.y + 44, 15, COL_MUTED);
+    // Ancho
+    ui_text("Ancho", r.x + 18, r.y + 80, 17, COL_TEXT);
+    static const int opts[] = { 0, 1920, 1280, 800, 480, 240 };
+    float x = r.x + 90, y = r.y + 72;
+    for (int i = 0; i < 6; i++) {
+        if (opts[i] && opts[i] >= W) continue;
+        char lb[32];
+        if (opts[i]) snprintf(lb, sizeof(lb), "%d", opts[i]); else snprintf(lb, sizeof(lb), "Igual");
+        float bw = ui_text_width(lb, 17) + 22;
+        if (x + bw > r.x + r.width - 18) { x = r.x + 90; y += 42; }
+        Rectangle b = { x, y, bw, 34 };
+        bool act = g_wtWidth == opts[i];
+        if (act) DrawRectangleRounded(b, 0.25f, 6, COL_ACCENT_LT);
+        if (ui_button(b, lb, BTN_GHOST)) g_wtWidth = opts[i];
+        if (act) ui_text_center(lb, b, 17, COL_ACCENT);
+        x += bw + 4;
+    }
+    y += 50;
+    ui_text("Tipo", r.x + 18, y + 8, 17, COL_TEXT);
+    const char *fm[2] = { "JPG (pesa poco)", "PNG (con transparencia)" };
+    x = r.x + 90;
+    for (int i = 0; i < 2; i++) {
+        float bw = ui_text_width(fm[i], 17) + 22;
+        Rectangle b = { x, y, bw, 34 };
+        bool act = g_wtPng == (i == 1);
+        if (act) DrawRectangleRounded(b, 0.25f, 6, COL_ACCENT_LT);
+        if (ui_button(b, fm[i], BTN_GHOST)) g_wtPng = i == 1;
+        if (act) ui_text_center(fm[i], b, 17, COL_ACCENT);
+        x += bw + 4;
+    }
+    y += 50;
+    if (!g_wtPng) {
+        ui_text("Calidad", r.x + 18, y, 17, COL_TEXT);
+        char q[16];
+        snprintf(q, sizeof(q), "%.0f", g_wtQuality);
+        ui_text(q, r.x + r.width - 18 - ui_text_width(q, 17), y, 17, COL_ACCENT);
+        ui_slider(50, (Rectangle){ r.x + 100, y + 6, r.width - 160, 12 }, &g_wtQuality, 30, 95);
+        g_wtQuality = roundf(g_wtQuality);
+    } else ui_text("El PNG guarda lo transparente, pero pesa más.", r.x + 18, y, 15, COL_MUTED);
+    y += 40;
+    // Lo que pesará: se calcula un momento después de cambiar algo
+    char key[200];
+    snprintf(key, sizeof(key), "%d %d %d %d %.3f %.3f %.3f %.3f %.3f %.3f %.0f %.0f", e->asset, tw, g_wtPng, (int)g_wtQuality,
+             e->brightness, e->contrast, e->saturation, e->warmth, e->sharpness, e->vignette, e->w, e->h);
+    if (strcmp(key, g_wtKey) != 0) { strcpy(g_wtKey, key); g_wtBytes = -1; g_wtChanged = GetTime(); }
+    if (g_wtBytes < 0 && GetTime() - g_wtChanged > 0.25 && !IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+        int size = 0;
+        unsigned char *d = img_encode(e, tw, g_wtPng, (int)g_wtQuality, &size);
+        free(d);
+        g_wtBytes = d ? size : 0;
+    }
+    char wt[32];
+    weight_text(g_wtBytes, wt, sizeof(wt));
+    snprintf(t, sizeof(t), "Quedará de %d × %d px y pesará %s", tw, th, wt);
+    ui_text_bold(t, r.x + 18, y, 17, COL_TEXT);
+    y = r.y + r.height - 54;
+    if (ui_button((Rectangle){ r.x + 18, y, 210, 38 }, "Guardar como archivo...", BTN_PRIMARY)) { A.popup = POP_NONE; weight_save_file(); return; }
+    if (ui_button_enabled((Rectangle){ r.x + 236, y, r.width - 254, 38 }, "Reducir en el diseño", BTN_NORMAL, g_wtWidth > 0)) { A.popup = POP_NONE; weight_reduce_in_design(); return; }
+}
+
+// ---- Unir varios objetos en una sola imagen ----
+
+static void cmd_merge(void)
+{
+    if (g_multiN < 2) return;
+    Rectangle b = multi_bounds();
+    if (b.width < 1 || b.height < 1) return;
+    // Con el detalle de la imagen más nítida (sin pasar de 2400 píxeles)
+    float scale = 1;
+    for (int i = 0; i < A.doc.count; i++) {
+        const Element *e = &A.doc.el[i];
+        if (g_multi[i] && e->type == EL_IMAGE && e->asset >= 0 && e->asset < g_assetCount && e->w > 0)
+            scale = fmaxf(scale, g_assets[e->asset].w / e->w);
+    }
+    scale = fminf(scale, 2400.0f / fmaxf(b.width, b.height));
+    Document *tmp = (Document *)calloc(1, sizeof(Document));
+    if (!tmp) return;
+    int w = (int)ceilf(b.width), h = (int)ceilf(b.height);
+    doc_init(tmp, w, h, BLANK);
+    int top = -1;
+    for (int i = 0; i < A.doc.count; i++) {
+        if (!g_multi[i]) continue;
+        Element c = A.doc.el[i];
+        c.x -= b.x;
+        c.y -= b.y;
+        tmp->el[tmp->count++] = c;
+        top = i;
+    }
+    Image img = render_to_image(tmp, scale);
+    free(tmp);
+    int id = asset_add_image(img);
+    UnloadImage(img);
+    if (id < 0) { toast("No caben más imágenes en este diseño"); return; }
+    begin_change();
+    int target = top - (g_multiN - 1);
+    for (int i = A.doc.count - 1; i >= 0; i--) if (g_multi[i]) doc_remove(&A.doc, i);
+    multi_clear();
+    Element *n = doc_add(&A.doc, EL_IMAGE);
+    if (!n) return;
+    n->asset = id;
+    n->x = b.x;
+    n->y = b.y;
+    n->w = (float)w;
+    n->h = (float)h;
+    n->fill = WHITE;
+    n->stroke = WHITE;
+    snprintf(n->text, TEXT_MAX, "Imagen unida");
+    int ni = doc_move_layer(&A.doc, A.doc.count - 1, target - (A.doc.count - 1));
+    A.sel = -1;
+    select_index(ni);
+    toast("Ahora es una sola imagen. Si te has equivocado, pulsa Ctrl + Z.");
 }
 
 // ---- Editar texto de la imagen: leer las letras (OCR), borrarlas y poner un texto igual ----
@@ -2266,6 +2955,8 @@ static void canvas_input(Rectangle cr)
 
     if (pen_input(over, w)) return;
     Element *sel = selected();
+    if (A.imgTool && (!sel || sel->type != EL_IMAGE || sel->locked)) img_tool_stop();
+    if (A.imgTool) { img_tool_input(sel, over && !space, w); return; }
     if ((A.wand || A.fixText) && (!sel || sel->type != EL_IMAGE)) { A.wand = false; A.fixText = false; A.boxDrag = false; }
     if (A.boxDrag) {
         A.boxEnd = w;
@@ -2570,6 +3261,14 @@ static void shortcuts(void)
     while (GetCharPressed() != 0) {}
 
     bool c = ctrl_down();
+    if (A.imgTool) {
+        bool crop = A.imgTool == IT_CROP || A.imgTool == IT_CIRCLE;
+        if (IsKeyPressed(KEY_ESCAPE)) { img_tool_stop(); return; }
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) { if (crop) crop_apply(); else img_tool_stop(); return; }
+        if (c && IsKeyPressed(KEY_Z) && A.imgTool == IT_ERASE && g_erUndoN > 0) { eraser_undo(); return; }
+        if (c && (IsKeyPressed(KEY_Z) || IsKeyPressed(KEY_Y))) img_tool_stop();
+        if (!c) return;   // las flechas, Supr... no hacen nada mientras se edita la imagen
+    }
     if (c && IsKeyPressed(KEY_Z)) { if (shift_down()) cmd_redo(); else cmd_undo(); }
     if (c && IsKeyPressed(KEY_Y)) cmd_redo();
     if (c && IsKeyPressed(KEY_S)) cmd_save(shift_down());
@@ -2721,7 +3420,8 @@ static void draw_canvas(Rectangle cr)
     Element *e = selected();
     if (e) {
         draw_element_outline(e, e->locked ? COL_MUTED : COL_ACCENT, 2);
-        if (!e->locked && !A.editing) {
+        if (A.imgTool) img_tool_draw(e);
+        else if (!e->locked && !A.editing) {
             Vector2 top = GetWorldToScreen2D(handle_world(e, 1), A.cam);
             Vector2 rot = GetWorldToScreen2D(handle_world(e, 8), A.cam);
             DrawLineEx(top, rot, 1.5f, COL_ACCENT);
@@ -3131,6 +3831,76 @@ static void draw_popup(void)
             int sr = ui_slider(20, (Rectangle){ r.x + 206, y + 8, r.width - 230, 12 }, &v, 0, 1);
             if (sr == 1) begin_change();
             if (sr) e->effectAmount = v;
+        }
+    } else if (A.popup == POP_ADJUST) {
+        Element *e = selected();
+        if (!e || e->type != EL_IMAGE) { A.popup = POP_NONE; ui_set_layer(0); return; }
+        r = popup_place(A.popupAnchor, 380, 392);
+        popup_card(r);
+        ui_text_bold("Ajustar la foto", r.x + 18, r.y + 14, 18, COL_TEXT);
+        struct { const char *name, *lo, *hi; float *v; } rows[] = {
+            { "Brillo", "Oscura", "Clara", &e->brightness },
+            { "Contraste", "Suave", "Fuerte", &e->contrast },
+            { "Color", "Gris", "Vivo", &e->saturation },
+            { "Calidez", "Fría", "Cálida", &e->warmth },
+            { "Nitidez", "Suave", "Nítida", &e->sharpness },
+            { "Viñeta", "Bordes claros", "Bordes oscuros", &e->vignette },
+        };
+        for (int i = 0; i < 6; i++) {
+            float yy = r.y + 50 + i * 52;
+            ui_text(rows[i].name, r.x + 18, yy, 17, COL_TEXT);
+            char num[16];
+            snprintf(num, sizeof(num), "%+.0f", *rows[i].v * 100);
+            if (fabsf(*rows[i].v) < 0.005f) strcpy(num, "0");
+            ui_text(num, r.x + r.width - 18 - ui_text_width(num, 16), yy, 16, COL_ACCENT);
+            float v = *rows[i].v;
+            int sr = ui_slider(40 + i, (Rectangle){ r.x + 22, yy + 26, r.width - 44, 12 }, &v, -1, 1);
+            if (sr == 1) begin_change();
+            if (sr) {
+                if (fabsf(v) < 0.04f) v = 0;   // cerca del centro, se queda como estaba
+                *rows[i].v = v;
+            }
+        }
+        float by = r.y + r.height - 50;
+        ui_text("Mitad de la barra = como está", r.x + 18, by + 10, 14, COL_MUTED);
+        if (ui_button_enabled((Rectangle){ r.x + r.width - 140, by, 122, 36 }, "Como antes", BTN_NORMAL, img_adjusted(e))) {
+            begin_change();
+            img_apply_style(e, &IMG_STYLES[0]);
+        }
+    } else if (A.popup == POP_WEIGHT) {
+        draw_weight_popup(&r);
+        if (A.popup == POP_NONE) { ui_set_layer(0); return; }
+    } else if (A.popup == POP_STYLES) {
+        Element *e = selected();
+        if (!e || e->type != EL_IMAGE) { A.popup = POP_NONE; ui_set_layer(0); return; }
+        float cw = 120, chh = 90;
+        r = popup_place(A.popupAnchor, 18 * 2 + 3 * cw + 2 * 10, 52 + 3 * (chh + 30));
+        popup_card(r);
+        ui_text_bold("Estilos de foto", r.x + 18, r.y + 14, 18, COL_TEXT);
+        Texture2D tex = asset_texture(e->asset);
+        for (int i = 0; i < IMG_STYLE_COUNT; i++) {
+            const ImgStyle *st = &IMG_STYLES[i];
+            Rectangle c = { r.x + 18 + (i % 3) * (cw + 10), r.y + 46 + (i / 3) * (chh + 30), cw, chh };
+            bool hover = ui_hover(c);
+            bool cur = e->brightness == st->b && e->contrast == st->c && e->saturation == st->s && e->warmth == st->w && e->sharpness == st->n && e->vignette == st->v;
+            DrawRectangleRounded(c, 0.12f, 6, hover ? COL_HOVER : (Color){ 247, 248, 251, 255 });
+            // Vista previa: la misma foto con el estilo puesto
+            if (tex.id) {
+                float k = fminf((cw - 8) / tex.width, (chh - 8) / tex.height);
+                Element p = *e;
+                img_apply_style(&p, st);
+                p.rotation = 0; p.opacity = 1; p.strokeW = 0; p.visible = true;
+                p.w = tex.width * k; p.h = tex.height * k;
+                p.x = c.x + (cw - p.w) / 2; p.y = c.y + (chh - p.h) / 2;
+                render_element(&p);
+            }
+            if (cur) DrawRectangleRoundedLinesEx(c, 0.12f, 6, 3, COL_ACCENT);
+            float tw = ui_text_width(st->name, 15);
+            ui_text(st->name, c.x + (cw - tw) / 2, c.y + chh + 5, 15, cur ? COL_ACCENT : COL_TEXT);
+            if (hover && IsMouseButtonReleased(MOUSE_BUTTON_LEFT) && !cur) {
+                begin_change();
+                img_apply_style(e, st);
+            }
         }
     } else if (A.popup == POP_COLOR) {
         r = popup_place(A.popupAnchor, 284, 372);
@@ -4037,7 +4807,7 @@ static void draw_toolbar_items(Element *e, Rectangle tb, float x, float y)
         snprintf(t, sizeof(t), "%d objetos seleccionados", g_multiN);
         ui_text_bold(t, x, y + 18, 17, COL_TEXT);
         x += ui_text_width(t, 17) + 20;
-        float need = 76 + 92 + 88 + 3 * 6;
+        float need = 76 + 92 + 88 + 190 + 4 * 6;
         const char *hint = "Arrástralos para moverlos; las esquinas cambian el tamaño.";
         if (x + ui_text_width(hint, 15) + 20 + need <= g_tbRight) ui_text(hint, x, y + 19, 15, COL_MUTED);
         else if (x + need > g_tbRight) { y += TOOLBAR_H; g_tbRowsNow++; }
@@ -4053,6 +4823,60 @@ static void draw_toolbar_items(Element *e, Rectangle tb, float x, float y)
         }
         bx -= 6 + 88;
         if (ui_button((Rectangle){ bx, y + 10, 88, 36 }, "Duplicar", BTN_GHOST)) cmd_duplicate();
+        bx -= 6 + 190;
+        if (ui_button((Rectangle){ bx, y + 10, 190, 36 }, "Unir en una imagen", BTN_PRIMARY)) cmd_merge();
+        return;
+    }
+    if (e && A.imgTool && e->type == EL_IMAGE) {
+        const char *title = A.imgTool == IT_CROP ? "Recortar" : A.imgTool == IT_CIRCLE ? "Recorte redondo" : "Borrador";
+        ui_text_bold(title, x, y + 18, 17, COL_TEXT);
+        x += ui_text_width(title, 17) + 30;
+        if (A.imgTool == IT_ERASE) {
+            const char *md[2] = { "Borrar", "Recuperar" };
+            float mw[2] = { 90, 116 };
+            for (int i = 0; i < 2; i++) {
+                Rectangle b = { x, y + 10, mw[i], 36 };
+                bool act = g_erRestore == (i == 1);
+                if (act) DrawRectangleRounded(b, 0.25f, 6, COL_ACCENT_LT);
+                if (ui_button(b, md[i], BTN_GHOST)) g_erRestore = i == 1;
+                if (act) ui_text_center(md[i], b, 17, COL_ACCENT);
+                x += mw[i] + 4;
+            }
+            x += 10;
+            tb_fit(&x, &y, 170);
+            tb_label("Tamaño del pincel", x, y);
+            ui_slider(30, (Rectangle){ x + 4, y + 30, 150 - 8, 12 }, &g_erSize, fmaxf(1, fmaxf(e->w, e->h) * 0.005f), fmaxf(e->w, e->h) * 0.2f);
+            x += 164;
+            tb_fit(&x, &y, 150 + 124);
+            if (ui_button_enabled((Rectangle){ x, y + 10, 150, 36 }, "Deshacer trazo", BTN_NORMAL, g_erUndoN > 0)) eraser_undo();
+            x += 160;
+            if (ui_button((Rectangle){ x, y + 10, 110, 36 }, "Terminar", BTN_PRIMARY)) img_tool_stop();
+            x += 124;
+            const char *hint = g_erRestore ? "Pasa por encima para que vuelva lo borrado." : "Pasa por encima con el botón pulsado para borrar.";
+            if (x + ui_text_width(hint, 15) <= g_tbRight) ui_text(hint, x, y + 19, 15, COL_MUTED);
+        } else {
+            if (A.imgTool == IT_CIRCLE) {
+                tb_fit(&x, &y, 130);
+                tb_label("Forma (pulsa)", x, y);
+                if (ui_button((Rectangle){ x, y + 18, 120, 32 }, A.cropFree ? "Óvalo" : "Círculo", BTN_NORMAL)) {
+                    A.cropFree = !A.cropFree;
+                    if (!A.cropFree) {   // vuelve a círculo: el lado más corto manda
+                        float s = fminf(A.cropB.x - A.cropA.x, A.cropB.y - A.cropA.y) / 2;
+                        Vector2 c = { (A.cropA.x + A.cropB.x) / 2, (A.cropA.y + A.cropB.y) / 2 };
+                        A.cropA = (Vector2){ c.x - s, c.y - s };
+                        A.cropB = (Vector2){ c.x + s, c.y + s };
+                    }
+                }
+                x += 134;
+            }
+            tb_fit(&x, &y, 150 + 110 + 14);
+            if (ui_button((Rectangle){ x, y + 10, 150, 36 }, "Aplicar recorte", BTN_PRIMARY)) crop_apply();
+            x += 160;
+            if (ui_button((Rectangle){ x, y + 10, 110, 36 }, "Cancelar", BTN_NORMAL)) img_tool_stop();
+            x += 124;
+            const char *hint = "Arrastra las esquinas o el recuadro. Enter = aplicar, Esc = cancelar.";
+            if (x + ui_text_width(hint, 15) <= g_tbRight) ui_text(hint, x, y + 19, 15, COL_MUTED);
+        }
         return;
     }
     if (!e && A.penMode) {
@@ -4094,6 +4918,40 @@ static void draw_toolbar_items(Element *e, Rectangle tb, float x, float y)
     }
 
     bool shape = IS_SHAPE(e->type);
+    if (e->type == EL_IMAGE && !e->locked) {
+        // Editar la imagen: recortar, borrar, brillo, contraste y color
+        tb_fit(&x, &y, 108);
+        if (ui_button((Rectangle){ x, y + 10, 100, 36 }, "Recortar", BTN_NORMAL)) img_tool_begin(IT_CROP);
+        x += 106;
+        tb_fit(&x, &y, 156);
+        if (ui_button((Rectangle){ x, y + 10, 150, 36 }, "Recorte redondo", BTN_NORMAL)) img_tool_begin(IT_CIRCLE);
+        x += 156;
+        tb_fit(&x, &y, 110);
+        if (ui_button((Rectangle){ x, y + 10, 100, 36 }, "Borrador", BTN_NORMAL)) img_tool_begin(IT_ERASE);
+        x += 114;
+        tb_fit(&x, &y, 14 + 132);
+        x = tb_divider(x, y);
+        bool adjOn = img_adjusted(e);
+        Rectangle ab = { x, y + 10, 126, 36 };
+        if (adjOn) DrawRectangleRounded(ab, 0.25f, 6, COL_ACCENT_LT);
+        if (ui_button(ab, "Ajustar luz", adjOn ? BTN_GHOST : BTN_NORMAL)) { if (A.popup == POP_ADJUST) A.popup = POP_NONE; else open_popup(POP_ADJUST, ab); }
+        if (adjOn) ui_text_center("Ajustar luz", ab, 17, COL_ACCENT);
+        x += 132;
+        tb_fit(&x, &y, 96);
+        Rectangle sb = { x, y + 10, 90, 36 };
+        if (ui_button(sb, "Estilos", BTN_NORMAL)) { if (A.popup == POP_STYLES) A.popup = POP_NONE; else open_popup(POP_STYLES, sb); }
+        x += 96;
+        tb_fit(&x, &y, 82 + 92);
+        if (ui_button((Rectangle){ x, y + 10, 76, 36 }, "Girar", BTN_NORMAL)) img_rotate_flip(true);
+        x += 82;
+        if (ui_button((Rectangle){ x, y + 10, 86, 36 }, "Voltear", BTN_NORMAL)) img_rotate_flip(false);
+        x += 92;
+        tb_fit(&x, &y, 156);
+        Rectangle wb2 = { x, y + 10, 150, 36 };
+        if (ui_button(wb2, "Tamaño y peso", BTN_NORMAL)) { if (A.popup == POP_WEIGHT) A.popup = POP_NONE; else open_popup(POP_WEIGHT, wb2); }
+        x += 156;
+        x = tb_divider(x, y);
+    }
     if (e->type != EL_IMAGE) {
         tb_label(e->type == EL_BANNER ? "Cinta" : (e->type == EL_TEXT || IS_LINE(e->type) || IS_DECOR(e->type)) ? "Color" : "Relleno", x, y);
         Rectangle sw = { x, y + 20, 30, 28 };
@@ -4428,9 +5286,76 @@ static void test_shot(const char *dir, const char *name)
     UnloadImage(img);
 }
 
+static void test_img_tools(const char *dir, int frame)
+{
+    const char *a = getenv("LIENZO_TEST_IMG1"), *b = getenv("LIENZO_TEST_IMG2");
+    char p[1200];
+    switch (frame) {
+    case 5:
+        new_document(1600, 1000);
+        add_image_asset(asset_load_file(a), (Vector2){ 420, 500 });
+        add_image_asset(asset_load_file(b), (Vector2){ 1180, 500 });
+        for (int i = 0; i < 2; i++) { Element *e = &A.doc.el[i]; float k = 640 / e->w; e->w *= k; e->h *= k; e->x = 60 + i * 780; e->y = 500 - e->h / 2; }
+        A.panelOpen = false;
+        fit_view();
+        select_index(0);
+        break;
+    case 12: test_shot(dir, "img01_barra"); break;
+    case 13: img_tool_begin(IT_CROP); A.cropA = (Vector2){ -200, -150 }; A.cropB = (Vector2){ 260, 170 }; break;
+    case 18: test_shot(dir, "img02_recorte"); crop_apply(); break;
+    case 20: select_index(1); img_tool_begin(IT_CIRCLE); break;
+    case 25: test_shot(dir, "img03_redondo"); crop_apply(); A.doc.el[1].strokeW = 10; A.doc.el[1].stroke = (Color){ 255, 196, 40, 255 }; break;
+    case 27: select_index(0); A.doc.el[0].brightness = 0.25f; A.doc.el[0].contrast = 0.4f; A.doc.el[0].saturation = 0.5f; break;
+    case 32: test_shot(dir, "img04_brillo"); break;
+    case 33: {
+        img_tool_begin(IT_ERASE);
+        Element *e = selected();
+        g_erSize = 30;
+        eraser_press(e, (Vector2){ -200, -100 });
+        eraser_line(e, (Vector2){ -200, -100 }, (Vector2){ 200, 100 });
+        eraser_show();
+        g_erDown = false;
+        break;
+    }
+    case 38: test_shot(dir, "img05_borrador"); break;
+    case 39: {
+        // Recuperar un trozo
+        Element *e = selected();
+        g_erRestore = true;
+        eraser_press(e, (Vector2){ 0, 0 });
+        eraser_line(e, (Vector2){ 0, 0 }, (Vector2){ 100, 50 });
+        eraser_show();
+        g_erDown = false;
+        break;
+    }
+    case 42: test_shot(dir, "img06_recuperar"); img_tool_stop(); break;
+    case 44: A.doc.el[1].x = A.doc.el[0].x + A.doc.el[0].w - 40; A.doc.el[1].y = A.doc.el[0].y; select_all(); break;
+    case 48: test_shot(dir, "img07_varios"); cmd_merge(); break;
+    case 52: test_shot(dir, "img08_unida"); snprintf(p, sizeof(p), "%s/img_export.png", dir); export_png(&A.doc, p);
+        snprintf(p, sizeof(p), "%s/img.lienzo", dir); save_to(p); break;
+    case 53: cmd_undo(); break;
+    case 56: test_shot(dir, "img09_deshacer");
+        printf("ANTES elementos=%d brillo=%.2f\n", A.doc.count, A.doc.el[0].brightness);
+        snprintf(p, sizeof(p), "%s/img.lienzo", dir); open_path(p);
+        printf("REABIERTO elementos=%d\n", A.doc.count);
+        break;
+    case 58: cmd_undo(); break; // sin historia tras abrir: no hace nada
+    case 60: select_index(0); A.doc.el[0].brightness = 0.2f; A.doc.el[0].contrast = 0.3f; A.doc.el[0].warmth = 0.4f; open_popup(POP_ADJUST, (Rectangle){ 480, 66, 126, 36 }); break;
+    case 66: test_shot(dir, "img10_ajustar"); A.popup = POP_NONE; break;
+    case 67: img_apply_style(&A.doc.el[0], &IMG_STYLES[4]); open_popup(POP_STYLES, (Rectangle){ 610, 66, 90, 36 }); break;
+    case 72: test_shot(dir, "img11_estilos"); A.popup = POP_NONE; img_rotate_flip(true); break;
+    case 76: test_shot(dir, "img12_girada"); g_wtWidth = 480; open_popup(POP_WEIGHT, (Rectangle){ 900, 66, 150, 36 }); break;
+    case 90: test_shot(dir, "img13_peso"); printf("PESO %d bytes\n", g_wtBytes);
+        { int sz = 0; unsigned char *d = img_encode(&A.doc.el[0], 480, false, 80, &sz); snprintf(p, sizeof(p), "%s/web.jpg", dir); plat_write_file(p, d, sz); free(d); }
+        A.popup = POP_NONE; weight_reduce_in_design(); printf("REDUCIDA %dx%d\n", g_assets[A.doc.el[0].asset].w, g_assets[A.doc.el[0].asset].h); break;
+    case 92: A.quit = true; break;
+    }
+}
+
 static void test_step(const char *dir, int frame)
 {
     char p[1200];
+    if (getenv("LIENZO_TEST_IMG1")) { test_img_tools(dir, frame); return; }
     switch (frame) {
     case 20: test_shot(dir, "01_inicio"); break;
     case 22: if (g_templateCount > 0) open_template(0); break;

@@ -43,6 +43,15 @@ sin internet en **Windows 10 y 11 (64 bits)**.
   de uno y escribe: el texto antiguo se borra (rellenando el hueco con el fondo, también su
   sombra) y el nuevo sale con la letra más parecida, el mismo tamaño, color, alineación,
   interlineado y espacio entre letras. Si falta alguno, arrastra para rodearlo.
+- **Editar imágenes**: al seleccionar una imagen salen arriba sus herramientas:
+  **Recortar** (rectángulo con esquinas que se mueven), **Recorte redondo** (círculo u óvalo),
+  **Borrador** (borra zonas con un pincel; "Recuperar" las devuelve; "Deshacer trazo"),
+  **Ajustar luz** (brillo, contraste, color, calidez, nitidez y viñeta), **Estilos** con vista
+  previa (Vivo, Cálido, Frío, Antiguo, Drama, Suave, Blanco y negro, Noir), **Girar**, **Voltear**
+  y **Tamaño y peso** (menos píxeles y JPG con la calidad que quieras, para una web o para
+  mandarla; se ve lo que pesará antes de guardarla).
+- **Unir en una imagen**: elige varias cosas (arrastrando un recuadro o con Mayús + clic) y
+  pulsa "Unir en una imagen" para que queden como una sola foto.
 - **Imágenes**: desde el ordenador, arrastrándolas a la ventana o pegándolas con Ctrl+V.
   Se guardan dentro del diseño, así que un `.lienzo` se puede pasar a otro ordenador.
 - **Mover, cambiar de tamaño y girar** con el ratón. Imán para centrar en el lienzo.
@@ -55,7 +64,7 @@ sin internet en **Windows 10 y 11 (64 bits)**.
 
 1. Descarga el instalador de la última versión en
    [Releases](https://github.com/VodafoneElche/canva_casero/releases/latest).
-2. Ejecuta `LienzoCasero-0.12.0-instalador.exe`.
+2. Ejecuta `LienzoCasero-0.13.0-instalador.exe`.
 3. Windows puede avisar con "Windows protegió su PC" porque el programa no está firmado:
    pulsa **Más información** y luego **Ejecutar de todas formas**.
 
@@ -138,18 +147,19 @@ cmake -B build && cmake --build build && ./build/LienzoCasero
 | `src/update.c` | Buscar en GitHub si hay una versión nueva y bajar el instalador |
 | `src/pdf.c` | Leer PDF y sacar sus imágenes, formas y textos |
 | `src/magic.c` | Lápiz mágico y corregir texto |
+| `src/jpeg.c` | Guardar imágenes en JPG con la calidad elegida (stb_image_write) |
 | `src/platform.c` | Ventanas de Abrir/Guardar de Windows y archivos con tildes |
 | `installer/` | Script del instalador (NSIS) |
 
 ## Próximos pasos
 
 - PDF de varias páginas (ahora se abre la primera) y degradados dentro de los PDF.
-- Agrupar y seleccionar varios elementos a la vez.
-- Recortar imágenes y filtros sencillos.
+- Retoques por zonas (aclarar solo una parte de la foto) y quitar manchas.
 
 ## Licencias de terceros
 
 - raylib: licencia zlib/libpng.
 - nanosvg (lectura de SVG): licencia zlib.
+- stb_image_write (guardar JPG): dominio público / MIT.
 - Dibujos: Twemoji, CC BY 4.0 (ver `assets/dibujos/LEEME.md`).
 - Fuentes incluidas: SIL Open Font License 1.1 y Apache 2.0 (ver `assets/fonts/LEEME.md`).

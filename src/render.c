@@ -808,6 +808,66 @@ static void draw_shape_at(const Element *e, float dx, float dy, Color fill, Colo
     rlPopMatrix();
 }
 
+// Brillo, contraste y color de las imágenes: se calculan al dibujar (la foto no cambia)
+static const char *ADJUST_FS =
+    "#version 330\n"
+    "in vec2 fragTexCoord;\n"
+    "in vec4 fragColor;\n"
+    "uniform sampler2D texture0;\n"
+    "uniform vec4 colDiffuse;\n"
+    "uniform vec3 adj;\n"      // brillo, contraste, color
+    "uniform vec3 adj2;\n"     // calidez, nitidez, viñeta
+    "uniform vec2 texel;\n"
+    "out vec4 finalColor;\n"
+    "void main() {\n"
+    "    vec4 t = texture(texture0, fragTexCoord);\n"
+    "    vec3 c = t.rgb;\n"
+    "    if (adj2.y != 0.0) {\n"
+    "        vec3 n = texture(texture0, fragTexCoord + vec2(texel.x, 0.0)).rgb + texture(texture0, fragTexCoord - vec2(texel.x, 0.0)).rgb\n"
+    "               + texture(texture0, fragTexCoord + vec2(0.0, texel.y)).rgb + texture(texture0, fragTexCoord - vec2(0.0, texel.y)).rgb;\n"
+    "        vec3 avg = n * 0.25;\n"
+    "        c = adj2.y > 0.0 ? c + (c - avg) * adj2.y * 2.5 : mix(c, avg, -adj2.y);\n"
+    "    }\n"
+    "    c = c + adj.x * 0.4;\n"
+    "    float k = adj.y >= 0.0 ? 1.0 + adj.y * 1.2 : 1.0 + adj.y * 0.8;\n"
+    "    c = (c - 0.5) * k + 0.5;\n"
+    "    float g = dot(c, vec3(0.299, 0.587, 0.114));\n"
+    "    c = mix(vec3(g), c, 1.0 + adj.z);\n"
+    "    c += vec3(adj2.x * 0.10, adj2.x * 0.02, -adj2.x * 0.10);\n"
+    "    float d = length((fragTexCoord - 0.5) * 1.414);\n"
+    "    float v = smoothstep(0.45, 1.0, d) * adj2.z;\n"
+    "    c = v > 0.0 ? c * (1.0 - v * 0.85) : mix(c, vec3(1.0), -v * 0.85);\n"
+    "    finalColor = vec4(clamp(c, 0.0, 1.0), t.a) * colDiffuse * fragColor;\n"
+    "}\n";
+static Shader g_adjShader;
+static int g_adjLoc = -1, g_adjLoc2 = -1, g_texelLoc = -1;
+static bool g_adjTried = false;
+
+static bool adjust_begin(const Element *e, Texture2D tex)
+{
+    if (e->brightness == 0 && e->contrast == 0 && e->saturation == 0 && e->warmth == 0 && e->sharpness == 0 && e->vignette == 0) return false;
+    if (!g_adjTried) {
+        g_adjTried = true;
+        g_adjShader = LoadShaderFromMemory(NULL, ADJUST_FS);
+        if (IsShaderValid(g_adjShader) && g_adjShader.id != rlGetShaderIdDefault()) {
+            g_adjLoc = GetShaderLocation(g_adjShader, "adj");
+            g_adjLoc2 = GetShaderLocation(g_adjShader, "adj2");
+            g_texelLoc = GetShaderLocation(g_adjShader, "texel");
+        }
+    }
+    if (g_adjLoc < 0) return false;
+    float v[3] = { e->brightness, e->contrast, e->saturation };
+    float v2[3] = { e->warmth, e->sharpness, e->vignette };
+    // Nitidez: se mira el píxel de al lado tal como se ve (no el de la foto entera)
+    float px = fmaxf(1.0f, tex.width / fmaxf(1, e->w * 1.0f)), py = fmaxf(1.0f, tex.height / fmaxf(1, e->h * 1.0f));
+    float tx[2] = { fminf(px, 3) / tex.width, fminf(py, 3) / tex.height };
+    BeginShaderMode(g_adjShader);
+    SetShaderValue(g_adjShader, g_adjLoc, v, SHADER_UNIFORM_VEC3);
+    if (g_adjLoc2 >= 0) SetShaderValue(g_adjShader, g_adjLoc2, v2, SHADER_UNIFORM_VEC3);
+    if (g_texelLoc >= 0) SetShaderValue(g_adjShader, g_texelLoc, tx, SHADER_UNIFORM_VEC2);
+    return true;
+}
+
 void render_element(const Element *e)
 {
     if (!e->visible) return;
@@ -856,8 +916,21 @@ void render_element(const Element *e)
         if (tex.id != 0) {
             Rectangle src = { 0, 0, (float)tex.width, (float)tex.height };
             Rectangle dst = { -hw, -hh, e->w, e->h };
+            bool adj = adjust_begin(e, tex);
             DrawTexturePro(tex, src, dst, (Vector2){ 0, 0 }, 0, with_opacity(e->tint ? e->fill : WHITE, e->opacity));
-            if (e->strokeW > 0) DrawRectangleLinesEx(dst, e->strokeW, stroke);
+            if (adj) EndShaderMode();
+            if (e->strokeW > 0 && e->roundness >= 0.999f) {
+                // Imagen recortada en redondo: el borde también es redondo
+                float sw = fminf(e->strokeW, fminf(hw, hh));
+                const int N = 96;
+                for (int i = 0; i < N; i++) {
+                    float t0 = (float)i / N * 2 * PI, t1 = (float)(i + 1) / N * 2 * PI;
+                    Vector2 o0 = { cosf(t0) * hw, sinf(t0) * hh }, o1 = { cosf(t1) * hw, sinf(t1) * hh };
+                    Vector2 i0 = { cosf(t0) * (hw - sw), sinf(t0) * (hh - sw) }, i1 = { cosf(t1) * (hw - sw), sinf(t1) * (hh - sw) };
+                    DrawTriangle(o0, i1, o1, stroke);
+                    DrawTriangle(o0, i0, i1, stroke);
+                }
+            } else if (e->strokeW > 0) DrawRectangleLinesEx(dst, e->strokeW, stroke);
         } else {
             DrawRectangle((int)-hw, (int)-hh, (int)e->w, (int)e->h, LIGHTGRAY);
         }
@@ -900,6 +973,15 @@ Image render_to_image(const Document *d, float scale)
     UnloadRenderTexture(rt);
     ImageFlipVertical(&img);
     if (ss > 1) ImageResize(&img, w, h);
+    // Sobre fondo transparente los bordes semitransparentes salen oscurecidos
+    // (el color va multiplicado por la transparencia): lo deshacemos
+    ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    unsigned char *px = (unsigned char *)img.data;
+    for (size_t i = 0, n = (size_t)img.width * img.height; i < n; i++) {
+        unsigned char *p = px + i * 4;
+        if (p[3] == 0 || p[3] == 255) continue;
+        for (int k = 0; k < 3; k++) { int v = p[k] * 255 / p[3]; p[k] = (unsigned char)(v > 255 ? 255 : v); }
+    }
     return img;
 }
 
