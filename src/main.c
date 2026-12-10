@@ -130,6 +130,8 @@ static struct {
     int cropDrag;           // 0 nada, 1 recuadro nuevo, 2 mover, 10+ asa
     bool cropFree;          // recorte redondo: óvalo en vez de círculo
 
+    bool updateLaunched;    // el instalador de la versión nueva ya se ha abierto
+
     double lastClickTime;
     int lastClickSel;
     bool quit;
@@ -3655,10 +3657,17 @@ static void cmd_ui_size(void)
 
 static bool g_updManual;   // la búsqueda la pidió el usuario: avisar también si no hay nada
 
+// Instala la versión nueva sin preguntar nada (Windows solo pide permiso una vez).
+// reopen: al terminar, el programa se vuelve a abrir solo.
+static bool install_update(bool reopen)
+{
+    return plat_run_file_args(update_installer(), reopen ? "/S /reabrir" : "/S");
+}
+
 static void run_installer(void)
 {
     if (!confirm_discard()) return;
-    if (plat_run_file(update_installer())) A.quit = true;
+    if (install_update(true)) { A.updateLaunched = true; A.quit = true; }
     else plat_message(APP_NAME, "No se ha podido abrir el instalador de la versión nueva.");
 }
 
@@ -3673,23 +3682,33 @@ static void cmd_check_updates(void)
     update_check(APP_VERSION);
 }
 
-// Cada fotograma: avisa de lo que va pasando y, con el instalador bajado, lo abre
+// Cada fotograma: se actualiza solo. Si hay versión nueva en GitHub la baja sin preguntar
+// y se instala al cerrar el programa (o antes, si pulsas "Actualizar ahora").
 static void update_tick(void)
 {
     static UpdateState last = UPD_IDLE;
+    static double lastCheck = 0;
+    static int retries = 0;
     UpdateState st = update_state();
+    // Con el programa abierto mucho rato, vuelve a mirar cada 4 horas
+    if (st == UPD_LATEST && GetTime() - lastCheck > 4 * 3600 && !getenv("LIENZO_TEST") && !getenv("LIENZO_SIN_ACTUALIZAR")) {
+        lastCheck = GetTime();
+        update_check(APP_VERSION);
+    }
+    if (st == UPD_CHECKING) lastCheck = GetTime();
     if (st == last) return;
     last = st;
     char m[200];
     if (st == UPD_AVAILABLE) {
-        snprintf(m, sizeof(m), "Hay una versión nueva (%s). Pulsa el botón de abajo para actualizar.", update_version());
-        toast(m);
+        update_download();   // sin esperar a que nadie pulse nada
     } else if (st == UPD_LATEST && g_updManual) {
         toast("Ya tienes la última versión (" APP_VERSION ").");
     } else if (st == UPD_FAILED) {
-        toast("No se ha podido bajar la versión nueva. Mira si hay internet y vuelve a probar.");
+        if (retries++ < 2) update_download();
+        else if (g_updManual) toast("No se ha podido bajar la versión nueva. Mira si hay internet y vuelve a probar.");
     } else if (st == UPD_READY) {
-        run_installer();
+        snprintf(m, sizeof(m), "La versión %s ya está bajada: se instalará sola al cerrar el programa.", update_version());
+        toast(m);
     }
     if (st != UPD_CHECKING) g_updManual = false;
 }
@@ -5197,12 +5216,16 @@ static void draw_bottombar(void)
     DrawRectangleRec(bb, COL_PANEL);
     DrawLine((int)bb.x, (int)bb.y, (int)(bb.x + bb.width), (int)bb.y, COL_BORDER);
     UpdateState us = update_state();
-    if (us == UPD_AVAILABLE || us == UPD_FAILED || us == UPD_READY) {
+    if (us == UPD_READY) {
         char t[120];
-        snprintf(t, sizeof(t), us == UPD_FAILED ? "Volver a probar a bajar la versión %s" : "Actualizar a la versión %s", update_version());
+        snprintf(t, sizeof(t), "Actualizar ahora a la %s", update_version());
+        if (ui_button((Rectangle){ bb.x + 10, bb.y + 4, 290, 32 }, t, BTN_PRIMARY)) cmd_check_updates();
+        ui_text("O sigue trabajando: se instala sola al cerrar.", bb.x + 314, bb.y + 11, 14, COL_MUTED);
+    } else if (us == UPD_FAILED) {
+        char t[120];
+        snprintf(t, sizeof(t), "Volver a probar a bajar la versión %s", update_version());
         if (ui_button((Rectangle){ bb.x + 10, bb.y + 4, 330, 32 }, t, BTN_PRIMARY)) cmd_check_updates();
-        ui_text("Se cierra el programa y se abre el instalador.", bb.x + 354, bb.y + 11, 14, COL_MUTED);
-    } else if (us == UPD_DOWNLOADING) {
+    } else if (us == UPD_AVAILABLE || us == UPD_DOWNLOADING) {
         char t[120];
         snprintf(t, sizeof(t), "Bajando la versión %s...", update_version());
         ui_text_bold(t, bb.x + 16, bb.y + 11, 14, COL_ACCENT);
@@ -5670,5 +5693,7 @@ int main(int argc, char **argv)
 
     fonts_unload();
     CloseWindow();
+    // Versión nueva ya bajada: se instala ahora, sin ventanas (el programa ya está cerrado)
+    if (update_state() == UPD_READY && !A.updateLaunched) install_update(false);
     return 0;
 }

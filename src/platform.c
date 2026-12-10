@@ -284,9 +284,15 @@ bool plat_download(const char *url, const char *path)
 
 bool plat_run_file(const char *path)
 {
-    wchar_t *p = to_wide(path);
-    INT_PTR r = (INT_PTR)ShellExecuteW(NULL, L"open", p, NULL, NULL, SW_SHOWNORMAL);
+    return plat_run_file_args(path, NULL);
+}
+
+bool plat_run_file_args(const char *path, const char *args)
+{
+    wchar_t *p = to_wide(path), *a = args ? to_wide(args) : NULL;
+    INT_PTR r = (INT_PTR)ShellExecuteW(NULL, L"open", p, a, NULL, SW_SHOWNORMAL);
     free(p);
+    free(a);
     return r > 32;
 }
 
@@ -463,6 +469,12 @@ bool plat_run_file(const char *path)
     char cmd[1400];
     snprintf(cmd, sizeof(cmd), "xdg-open '%s' >/dev/null 2>&1 &", path);
     return system(cmd) == 0;
+}
+
+bool plat_run_file_args(const char *path, const char *args)
+{
+    (void)args;
+    return plat_run_file(path);
 }
 
 void plat_message(const char *title, const char *msg)

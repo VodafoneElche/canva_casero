@@ -4,6 +4,8 @@
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "FileFunc.nsh"
+!include "LogicLib.nsh"
 
 !ifndef VERSION
   !define VERSION "0.13.0"
@@ -57,6 +59,10 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
+  ; Actualización automática (/S): dar tiempo a que se cierre el programa antiguo
+  ${If} ${Silent}
+    Sleep 2000
+  ${EndIf}
 FunctionEnd
 
 Function un.onInit
@@ -66,6 +72,17 @@ FunctionEnd
 Section "Programa" SecMain
   SectionIn RO
   SetOutPath "$INSTDIR"
+  ; Si el programa aún se está cerrando, esperar (hasta 10 segundos) a poder cambiarlo
+  StrCpy $2 0
+  esperar:
+    ClearErrors
+    Delete "$INSTDIR\LienzoCasero.exe"
+    IfErrors 0 listo
+    IntOp $2 $2 + 1
+    IntCmp $2 20 listo
+    Sleep 500
+    Goto esperar
+  listo:
   File "/oname=LienzoCasero.exe" "${EXE}"
   File "/oname=icono.ico" "..\assets\icon.ico"
   ; Fuentes gratuitas que vienen con el programa
@@ -108,6 +125,16 @@ Section "Programa" SecMain
 
   ; Avisar al Explorador de que hay un tipo de archivo nuevo
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+
+  ; Si lo ha pedido el programa al actualizarse, volver a abrirlo (como usuario normal, no administrador)
+  ${If} ${Silent}
+    ${GetParameters} $0
+    ClearErrors
+    ${GetOptions} $0 "/reabrir" $1
+    ${IfNot} ${Errors}
+      Exec '"$WINDIR\explorer.exe" "$INSTDIR\LienzoCasero.exe"'
+    ${EndIf}
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"
