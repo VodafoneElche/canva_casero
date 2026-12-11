@@ -54,6 +54,11 @@ void ui_focus_textbox(int id);
 
 void ui_shadow(Rectangle r, float radius);
 
+// Ayuda al pasar el ratón: título y una frase. Se dibuja con ui_draw_tooltip al final.
+void ui_tooltip(Rectangle r, const char *title, const char *desc);
+void ui_tooltip_right(Rectangle r, const char *title, const char *desc);   // sale a la derecha
+void ui_draw_tooltip(void);
+
 // Tamaño de todo el programa (menús, botones, letras): 1 = normal, 1.25 = grande...
 // Se dibuja todo con una lupa; el ratón y el tamaño de pantalla van en esa escala.
 void ui_set_scale(float s);

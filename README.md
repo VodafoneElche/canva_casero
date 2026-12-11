@@ -64,7 +64,7 @@ sin internet en **Windows 10 y 11 (64 bits)**.
 
 1. Descarga el instalador de la última versión en
    [Releases](https://github.com/VodafoneElche/canva_casero/releases/latest).
-2. Ejecuta `LienzoCasero-0.13.0-instalador.exe`.
+2. Ejecuta `LienzoCasero-0.14.0-instalador.exe`.
 3. Windows puede avisar con "Windows protegió su PC" porque el programa no está firmado:
    pulsa **Más información** y luego **Ejecutar de todas formas**.
 
@@ -84,6 +84,9 @@ instalador y, si esa versión aún no está en Releases, la publica sola.
 
 En *Archivo > Tamaño de las letras* se elige **Normal**, **Grande** (el de serie) o **Muy grande**.
 Agranda todo el programa: menús, botones y textos. Si la pantalla es pequeña, se ajusta para que quepa.
+
+Los botones de arriba y los de la izquierda son pequeños y con dibujo, para dejar sitio al diseño
+(como en CorelDRAW). Si dejas el ratón quieto encima de uno, sale un cartelito con su nombre y lo que hace.
 
 ## Atajos de teclado
 
