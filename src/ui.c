@@ -4,6 +4,7 @@
 #include "rlgl.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 static Rectangle g_blocker;
@@ -260,4 +261,52 @@ bool ui_textbox(int id, Rectangle r, char *buf, int max, bool *submitted)
     if (focused && fmod(GetTime(), 1.0) < 0.6) DrawRectangle((int)(r.x + 11 + tw - off), (int)ty, 2, 19, COL_ACCENT);
     EndScissorMode();
     return changed;
+}
+
+// ------------------------------------------------------------------ Ayuda al pasar el ratón
+// Cada botón pequeño dice qué hace si dejas el ratón quieto encima un momento.
+static char g_tipTitle[128], g_tipDesc[256];
+static Rectangle g_tipRect, g_tipShown;
+static bool g_tipNow, g_tipRight, g_tipHad;
+static double g_tipStart;
+
+static void tooltip_set(Rectangle r, const char *title, const char *desc, bool right)
+{
+    if (g_tipNow || !ui_hover(r)) return;
+    g_tipNow = true;
+    g_tipRect = r;
+    g_tipRight = right;
+    snprintf(g_tipTitle, sizeof(g_tipTitle), "%s", title ? title : "");
+    snprintf(g_tipDesc, sizeof(g_tipDesc), "%s", desc ? desc : "");
+}
+
+void ui_tooltip(Rectangle r, const char *title, const char *desc) { tooltip_set(r, title, desc, false); }
+void ui_tooltip_right(Rectangle r, const char *title, const char *desc) { tooltip_set(r, title, desc, true); }
+
+void ui_draw_tooltip(void)
+{
+    if (!g_tipNow) { g_tipHad = false; return; }
+    g_tipNow = false;
+    bool same = g_tipHad && g_tipShown.x == g_tipRect.x && g_tipShown.y == g_tipRect.y;
+    if (!same) { g_tipStart = GetTime(); g_tipShown = g_tipRect; g_tipHad = true; }
+    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) { g_tipStart = GetTime(); return; }
+    if (GetTime() - g_tipStart < 0.45) return;
+    float ts = 16, ds = 15, pad = 10;
+    float w = ui_text_width(g_tipTitle, ts);
+    if (g_tipDesc[0]) { float dw = ui_text_width(g_tipDesc, ds); if (dw > w) w = dw; }
+    w += 2 * pad;
+    float h = pad * 2 + ts + (g_tipDesc[0] ? ds + 6 : 0);
+    Rectangle r = g_tipRect;
+    float x, y;
+    if (g_tipRight) { x = r.x + r.width + 8; y = r.y + (r.height - h) / 2; }
+    else { x = r.x + r.width / 2 - 18; y = r.y + r.height + 8; }
+    if (x + w > ui_sw() - 6) x = ui_sw() - 6 - w;
+    if (x < 6) x = 6;
+    if (y + h > ui_sh() - 6) y = r.y - h - 8;
+    if (y < 6) y = 6;
+    Rectangle box = { x, y, w, h };
+    ui_shadow(box, 6);
+    DrawRectangleRounded(box, 6 / (h < w ? h : w) * 2, 6, COL_RAIL);
+    ui_text_bold(g_tipTitle, x + pad, y + pad - 1, ts, WHITE);
+    if (g_tipDesc[0]) ui_text(g_tipDesc, x + pad, y + pad + ts + 5, ds, COL_RAIL_TXT);
 }

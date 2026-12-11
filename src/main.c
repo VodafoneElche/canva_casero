@@ -28,9 +28,9 @@
 extern void glfwSetWindowShouldClose(void *window, int value);
 
 #define APP_NAME "Lienzo Casero"
-#define TOPBAR_H 56
-#define TOOLBAR_H 56
-#define RAIL_W 78
+#define TOPBAR_H 44
+#define TOOLBAR_H 44
+#define RAIL_W 50
 #define PANEL_W 310
 #define BOTTOM_H 40
 
@@ -4038,43 +4038,288 @@ static void draw_modal(void)
     ui_set_layer(0);
 }
 
+// ------------------------------------------------------------------ Iconos de los botones pequeños
+// Dibujos sencillos hechos con líneas (unos 20 × 20 puntos), como en los programas de dibujo.
+
+enum {
+    IC_CROP, IC_CROP_ROUND, IC_ERASER, IC_LIGHT, IC_STYLES, IC_ROTATE, IC_FLIP, IC_WEIGHT,
+    IC_WAND, IC_OCR, IC_FRONT, IC_BACK, IC_DUPLICATE, IC_LOCK, IC_UNLOCK, IC_DELETE,
+    IC_TEXTFX, IC_ALIGN_L, IC_ALIGN_C, IC_ALIGN_R, IC_LINE_SOLID, IC_LINE_DASH, IC_LINE_DOT,
+    IC_FX_NONE, IC_FX_SHADOW, IC_FX_RELIEF, IC_RESIZE, IC_MERGE, IC_CIRCLE, IC_OVAL, IC_FIT_FRAME,
+    IC_UNDO, IC_REDO, IC_BRUSH, IC_CHECK, IC_CLOSE, IC_OPACITY, IC_THICK, IC_CORNERS, IC_SPACING,
+    IC_CURVE, IC_SIZE, IC_TOLERANCE, IC_UNDO_STROKE, IC_PEN_SIZE,
+};
+
+#define IP(px, py) ((Vector2){ cx + (px), cy + (py) })
+
+static void ic_tri(Vector2 a, Vector2 b, Vector2 c, Color col)
+{
+    DrawTriangle(a, b, c, col);   // raylib solo pinta un sentido: se prueban los dos
+    DrawTriangle(a, c, b, col);
+}
+
+static void ic_line(float cx, float cy, float x1, float y1, float x2, float y2, float t, Color c)
+{
+    DrawLineEx(IP(x1, y1), IP(x2, y2), t, c);
+}
+
+static void ic_rect(float cx, float cy, float x, float y, float w, float h, Color c)
+{
+    DrawRectangleLinesEx((Rectangle){ cx + x, cy + y, w, h }, 2, c);
+}
+
+static void ic_squares(float cx, float cy, bool frontFilled, Color c, Color bg)
+{
+    if (frontFilled) {
+        ic_rect(cx, cy, -9, -9, 12, 12, c);
+        DrawRectangle((int)(cx - 3), (int)(cy - 3), 12, 12, c);
+    } else {
+        DrawRectangle((int)(cx - 9), (int)(cy - 9), 12, 12, c);
+        DrawRectangle((int)(cx - 3), (int)(cy - 3), 12, 12, bg);
+        ic_rect(cx, cy, -3, -3, 12, 12, c);
+    }
+}
+
+static void draw_icon(int ic, float cx, float cy, Color c, Color bg)
+{
+    switch (ic) {
+    case IC_CROP:
+        ic_line(cx, cy, -5, -10, -5, 5, 2, c); ic_line(cx, cy, -6, 5, 10, 5, 2, c);
+        ic_line(cx, cy, -10, -5, 5, -5, 2, c); ic_line(cx, cy, 5, -6, 5, 10, 2, c);
+        break;
+    case IC_CROP_ROUND:
+        DrawRing(IP(0, 0), 6.5f, 8.5f, 0, 360, 32, c);
+        ic_line(cx, cy, -10, -10, -6, -10, 2, c); ic_line(cx, cy, -10, -10, -10, -6, 2, c);
+        ic_line(cx, cy, 10, 10, 6, 10, 2, c); ic_line(cx, cy, 10, 10, 10, 6, 2, c);
+        break;
+    case IC_ERASER:
+        DrawRectanglePro((Rectangle){ cx + 1, cy - 2, 20, 9 }, (Vector2){ 10, 4.5f }, -40, c);
+        DrawRectanglePro((Rectangle){ cx - 5, cy + 3, 6, 5 }, (Vector2){ 3, 2.5f }, -40, bg);
+        ic_line(cx, cy, -10, 9, 10, 9, 2, c);
+        break;
+    case IC_LIGHT:
+        DrawCircleV(IP(0, 0), 4.5f, c);
+        for (int i = 0; i < 8; i++) {
+            float a = i * PI / 4;
+            ic_line(cx, cy, cosf(a) * 7, sinf(a) * 7, cosf(a) * 10, sinf(a) * 10, 2, c);
+        }
+        break;
+    case IC_STYLES:
+        DrawRing(IP(-3.5f, -2.5f), 4.5f, 6.2f, 0, 360, 24, c);
+        DrawRing(IP(3.5f, -2.5f), 4.5f, 6.2f, 0, 360, 24, c);
+        DrawRing(IP(0, 3.5f), 4.5f, 6.2f, 0, 360, 24, c);
+        break;
+    case IC_ROTATE:
+    case IC_UNDO_STROKE:
+        DrawRing(IP(0, 1), 6, 8, -60, 200, 24, c);
+        ic_tri(IP(1, -11), IP(1, -1), IP(8, -6), c);
+        if (ic == IC_UNDO_STROKE) { /* mismo dibujo, girado al revés con una raya */
+            ic_line(cx, cy, -9, 10, 9, 10, 2, c);
+        }
+        break;
+    case IC_FLIP:
+        for (int i = 0; i < 5; i++) ic_line(cx, cy, 0, -10 + i * 4.5f, 0, -8 + i * 4.5f, 2, c);
+        ic_tri(IP(-3, -7), IP(-10, 8), IP(-3, 8), c);
+        ic_line(cx, cy, 3, -7, 10, 8, 2, c); ic_line(cx, cy, 10, 8, 3, 8, 2, c); ic_line(cx, cy, 3, 8, 3, -7, 2, c);
+        break;
+    case IC_WEIGHT:
+        ic_tri(IP(-9, 9), IP(9, 9), IP(6, -3), c);
+        ic_tri(IP(-9, 9), IP(6, -3), IP(-6, -3), c);
+        DrawRing(IP(0, -6), 2.2f, 4, 0, 360, 16, c);
+        break;
+    case IC_WAND:
+        ic_line(cx, cy, -9, 9, 4, -4, 3, c);
+        ic_line(cx, cy, 7, -10, 7, -2, 2, c); ic_line(cx, cy, 3, -6, 11, -6, 2, c);
+        DrawCircleV(IP(-3, -8), 1.5f, c); DrawCircleV(IP(9, 3), 1.5f, c);
+        break;
+    case IC_OCR:
+        ic_line(cx, cy, -10, -10, -5, -10, 2, c); ic_line(cx, cy, -10, -10, -10, -5, 2, c);
+        ic_line(cx, cy, 10, -10, 5, -10, 2, c); ic_line(cx, cy, 10, -10, 10, -5, 2, c);
+        ic_line(cx, cy, -10, 10, -5, 10, 2, c); ic_line(cx, cy, -10, 10, -10, 5, 2, c);
+        ic_line(cx, cy, 10, 10, 5, 10, 2, c); ic_line(cx, cy, 10, 10, 10, 5, 2, c);
+        ic_line(cx, cy, -5, -5, 5, -5, 2.5f, c); ic_line(cx, cy, 0, -5, 0, 6, 2.5f, c);
+        break;
+    case IC_FRONT: ic_squares(cx, cy, true, c, bg); break;
+    case IC_BACK: ic_squares(cx, cy, false, c, bg); break;
+    case IC_DUPLICATE:
+        ic_rect(cx, cy, -9, -9, 12, 12, c);
+        DrawRectangle((int)(cx - 3), (int)(cy - 3), 12, 12, bg);
+        ic_rect(cx, cy, -3, -3, 12, 12, c);
+        ic_line(cx, cy, 3, 0, 3, 6, 1.6f, c); ic_line(cx, cy, 0, 3, 6, 3, 1.6f, c);
+        break;
+    case IC_LOCK:
+    case IC_UNLOCK:
+        DrawRectangleRounded((Rectangle){ cx - 8, cy - 1, 16, 11 }, 0.25f, 4, c);
+        if (ic == IC_LOCK) DrawRing(IP(0, -2), 3.5f, 5.5f, 180, 360, 16, c), ic_line(cx, cy, -4.5f, -2, -4.5f, 0, 2, c), ic_line(cx, cy, 4.5f, -2, 4.5f, 0, 2, c);
+        else DrawRing(IP(5, -4), 3.5f, 5.5f, 180, 360, 16, c), ic_line(cx, cy, 9.5f, -4, 9.5f, -1, 2, c);
+        DrawCircleV(IP(0, 4), 1.6f, bg);
+        break;
+    case IC_DELETE:
+        ic_line(cx, cy, -9, -6, 9, -6, 2, c);
+        ic_rect(cx, cy, -3, -10, 6, 4, c);
+        ic_line(cx, cy, -6, -5, -5, 10, 2, c); ic_line(cx, cy, 6, -5, 5, 10, 2, c); ic_line(cx, cy, -5, 10, 5, 10, 2, c);
+        ic_line(cx, cy, -2, -2, -2, 7, 1.5f, c); ic_line(cx, cy, 2, -2, 2, 7, 1.5f, c);
+        break;
+    case IC_TEXTFX:
+        DrawTextEx(g_uiFontBold, "A", IP(-6, -11), 24, 0, (Color){ c.r, c.g, c.b, 80 });
+        DrawTextEx(g_uiFontBold, "A", IP(-8, -13), 24, 0, c);
+        break;
+    case IC_ALIGN_L: case IC_ALIGN_C: case IC_ALIGN_R: {
+        float lens[4] = { 18, 12, 16, 10 };
+        for (int i = 0; i < 4; i++) {
+            float l = lens[i];
+            float x0 = ic == IC_ALIGN_L ? -9 : ic == IC_ALIGN_R ? 9 - l : -l / 2;
+            ic_line(cx, cy, x0, -7.5f + i * 5, x0 + l, -7.5f + i * 5, 2, c);
+        }
+        break;
+    }
+    case IC_LINE_SOLID: ic_line(cx, cy, -10, 0, 10, 0, 3, c); break;
+    case IC_LINE_DASH: for (int i = 0; i < 3; i++) ic_line(cx, cy, -10 + i * 7.5f, 0, -5 + i * 7.5f, 0, 3, c); break;
+    case IC_LINE_DOT: for (int i = 0; i < 5; i++) DrawCircleV(IP(-9 + i * 4.5f, 0), 1.7f, c); break;
+    case IC_FX_NONE: ic_rect(cx, cy, -8, -8, 16, 16, c); break;
+    case IC_FX_SHADOW:
+        DrawRectangle((int)cx - 4, (int)cy - 4, 14, 14, (Color){ c.r, c.g, c.b, 90 });
+        DrawRectangle((int)cx - 9, (int)cy - 9, 14, 14, bg);
+        ic_rect(cx, cy, -9, -9, 14, 14, c);
+        break;
+    case IC_FX_RELIEF:
+        ic_rect(cx, cy, -9, -5, 13, 13, c);
+        ic_line(cx, cy, -9, -5, -4, -10, 2, c); ic_line(cx, cy, 4, -5, 9, -10, 2, c); ic_line(cx, cy, 4, 8, 9, 3, 2, c);
+        ic_line(cx, cy, -4, -10, 9, -10, 2, c); ic_line(cx, cy, 9, -10, 9, 3, 2, c);
+        break;
+    case IC_RESIZE:
+        ic_rect(cx, cy, -10, -8, 20, 16, c);
+        ic_line(cx, cy, -5, 4, 5, -4, 2, c);
+        ic_tri(IP(6, -5), IP(0, -5), IP(6, 1), c);
+        ic_tri(IP(-6, 5), IP(0, 5), IP(-6, -1), c);
+        break;
+    case IC_MERGE:
+        ic_rect(cx, cy, -10, -8, 20, 16, c);
+        DrawRectangle((int)cx - 7, (int)cy - 5, 6, 10, c);
+        DrawRectangle((int)cx + 1, (int)cy - 5, 6, 10, c);
+        break;
+    case IC_CIRCLE: DrawRing(IP(0, 0), 7.5f, 9.5f, 0, 360, 32, c); break;
+    case IC_OVAL: DrawEllipseLines((int)cx, (int)cy, 10, 6, c); DrawEllipseLines((int)cx, (int)cy, 9, 5, c); break;
+    case IC_FIT_FRAME:
+        ic_rect(cx, cy, -10, -10, 20, 20, c);
+        DrawRectangleLinesEx((Rectangle){ cx - 6, cy - 6, 12, 12 }, 3, c);
+        break;
+    case IC_UNDO: case IC_REDO: {
+        float s = ic == IC_UNDO ? 1 : -1;
+        DrawRing(IP(s * 2, 2), 5, 7, 180, 360, 20, c);
+        ic_tri(IP(s * -9, 1), IP(s * -1, 1), IP(s * -5, 7), c);
+        break;
+    }
+    case IC_BRUSH:
+        ic_line(cx, cy, 9, -9, -1, 1, 3, c);
+        DrawCircleV(IP(-4, 4), 4.5f, c);
+        ic_tri(IP(-8, 5), IP(-1, 8), IP(-10, 10), c);
+        break;
+    case IC_CHECK:
+        ic_line(cx, cy, -8, 0, -3, 6, 3, c); ic_line(cx, cy, -4, 6, 9, -7, 3, c);
+        break;
+    case IC_CLOSE:
+        ic_line(cx, cy, -7, -7, 7, 7, 2.5f, c); ic_line(cx, cy, 7, -7, -7, 7, 2.5f, c);
+        break;
+    case IC_OPACITY:
+        DrawRing(IP(0, 0), 7.5f, 9.3f, 0, 360, 32, c);
+        DrawCircleSector(IP(0, 0), 8, 90, 270, 16, c);
+        break;
+    case IC_THICK: case IC_PEN_SIZE:
+        ic_line(cx, cy, -9, -6, 9, -6, 1, c);
+        ic_line(cx, cy, -9, 0, 9, 0, 2.5f, c);
+        ic_line(cx, cy, -9, 7, 9, 7, 4.5f, c);
+        break;
+    case IC_CORNERS:
+        DrawRing(IP(1, 1), 8, 10, 180, 270, 12, c);
+        ic_line(cx, cy, -8, 1, -8, 10, 2, c); ic_line(cx, cy, 1, -8, 10, -8, 2, c);
+        break;
+    case IC_SPACING:
+        DrawTextEx(g_uiFontBold, "A", IP(-10, -11), 15, 0, c);
+        DrawTextEx(g_uiFontBold, "A", IP(2, -11), 15, 0, c);
+        ic_line(cx, cy, -9, 7, 9, 7, 2, c);
+        ic_tri(IP(-10, 7), IP(-6, 3.5f), IP(-6, 10.5f), c);
+        ic_tri(IP(10, 7), IP(6, 3.5f), IP(6, 10.5f), c);
+        break;
+    case IC_CURVE: DrawRing(IP(0, 10), 10, 12, 205, 335, 20, c); break;
+    case IC_SIZE:
+        DrawCircleV(IP(-5, 4), 4, c);
+        DrawRing(IP(4, -2), 6, 7.8f, 0, 360, 24, c);
+        break;
+    case IC_TOLERANCE:
+        DrawRectangle((int)cx - 10, (int)cy - 7, 7, 14, c);
+        DrawRectangle((int)cx - 3, (int)cy - 7, 7, 14, (Color){ c.r, c.g, c.b, 140 });
+        DrawRectangle((int)cx + 4, (int)cy - 7, 6, 14, (Color){ c.r, c.g, c.b, 60 });
+        break;
+    default: break;
+    }
+}
+
+// Botón pequeño con dibujo. active = encendido (fondo violeta claro).
+static bool icon_button(Rectangle r, int ic, bool active, bool enabled, Color tone)
+{
+    bool hover = enabled && ui_hover(r);
+    bool down = hover && IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+    Color bg = active ? COL_ACCENT_LT : hover ? COL_HOVER : COL_PANEL;
+    if (down) bg = (Color){ 226, 228, 238, 255 };
+    if (active || hover) DrawRectangleRounded(r, 0.25f, 6, bg);
+    if (active) DrawRectangleRoundedLinesEx(r, 0.25f, 6, 1, (Color){ 190, 175, 255, 255 });
+    Color c = active ? COL_ACCENT : tone;
+    if (!enabled) c.a = 80;
+    draw_icon(ic, r.x + r.width / 2, r.y + r.height / 2, c, active || hover ? bg : COL_PANEL);
+    return enabled && hover && IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
+}
+
 // ------------------------------------------------------------------ Barra superior
+
+// Botón pequeño blanco sobre la barra de colores de arriba
+static bool top_icon(Rectangle r, int ic, bool enabled, const char *tip, const char *desc)
+{
+    bool hover = enabled && ui_hover(r);
+    if (hover) DrawRectangleRounded(r, 0.3f, 6, (Color){ 255, 255, 255, 50 });
+    draw_icon(ic, r.x + r.width / 2, r.y + r.height / 2, enabled ? WHITE : (Color){ 255, 255, 255, 90 }, BLANK);
+    ui_tooltip(r, tip, desc);
+    return hover && IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
+}
 
 static void draw_topbar(void)
 {
     int sw = ui_sw();
     DrawRectangleGradientH(0, 0, sw, TOPBAR_H, COL_ACCENT2, COL_ACCENT);
     // Logotipo
-    DrawRectangleRounded((Rectangle){ 16, 12, 32, 32 }, 0.35f, 8, WHITE);
-    DrawCircle(27, 24, 6, COL_ACCENT2);
-    DrawTriangle((Vector2){ 36, 21 }, (Vector2){ 29, 38 }, (Vector2){ 43, 38 }, COL_ACCENT);
-    ui_text_bold(APP_NAME, 58, 17, 21, WHITE);
+    DrawRectangleRounded((Rectangle){ 12, 9, 26, 26 }, 0.35f, 8, WHITE);
+    DrawCircle(21, 19, 5, COL_ACCENT2);
+    DrawTriangle((Vector2){ 28.5f, 17 }, (Vector2){ 23, 31 }, (Vector2){ 34, 31 }, COL_ACCENT);
+    ui_text_bold(APP_NAME, 46, 12, 18, WHITE);
 
-    float x = 210;
-    Rectangle bFile = { x, 10, 92, 36 };
+    float x = 46 + ui_text_width(APP_NAME, 18) + 22;
+    Rectangle bFile = { x, 6, 84, 32 };
     if (ui_button(bFile, "Archivo", BTN_TOP)) { if (A.popup == POP_FILE) A.popup = POP_NONE; else open_popup(POP_FILE, bFile); }
-    x += 100;
-    if (ui_button_enabled((Rectangle){ x, 10, 96, 36 }, "Deshacer", BTN_TOP, history_can_undo())) cmd_undo();
-    x += 100;
-    if (ui_button_enabled((Rectangle){ x, 10, 90, 36 }, "Rehacer", BTN_TOP, history_can_redo())) cmd_redo();
-    x += 98;
+    ui_tooltip(bFile, "Archivo", "Nuevo, abrir, guardar, importar dibujos y más");
+    x += 92;
+    if (top_icon((Rectangle){ x, 6, 32, 32 }, IC_UNDO, history_can_undo(), "Deshacer (Ctrl+Z)", "Quita el último cambio")) cmd_undo();
+    x += 36;
+    if (top_icon((Rectangle){ x, 6, 32, 32 }, IC_REDO, history_can_redo(), "Rehacer (Ctrl+Y)", "Vuelve a poner lo que quitaste")) cmd_redo();
+    x += 44;
 
     char title[400];
     snprintf(title, sizeof(title), "%s%s", doc_display_name(), A.dirty ? " (sin guardar)" : "");
-    float right = sw - 16;
-    Rectangle bExport = { right - 130, 10, 130, 36 };
-    Rectangle bTpl = { bExport.x - 180, 10, 170, 36 };
+    float right = sw - 10;
+    Rectangle bExport = { right - 112, 6, 112, 32 };
+    Rectangle bTpl = { bExport.x - 166, 6, 158, 32 };
     float maxW = bTpl.x - x - 20;
-    float tw = ui_text_width(title, 18);
+    float tw = ui_text_width(title, 17);
     float tx = fmaxf(x + 10, (sw - tw) / 2);
     if (tx + tw > bTpl.x - 20) tx = x + 10;
-    ui_text_fit(title, tx, 19, maxW, 18, (Color){ 255, 255, 255, 230 });
+    ui_text_fit(title, tx, 12, maxW, 17, (Color){ 255, 255, 255, 230 });
 
     if (ui_button(bTpl, "Guardar plantilla", BTN_TOP)) { A.modal = MODAL_SAVE_TEMPLATE; A.templateName[0] = 0; ui_focus_textbox(100); }
     DrawRectangleRoundedLinesEx(bTpl, 0.45f, 8, 1, (Color){ 255, 255, 255, 150 });
+    ui_tooltip(bTpl, "Guardar plantilla", "Guarda este diseño para usarlo otra vez");
     bool h = ui_hover(bExport);
     DrawRectangleRounded(bExport, 0.45f, 8, h ? (Color){ 245, 243, 255, 255 } : WHITE);
-    ui_text_center("Exportar", bExport, 18, COL_ACCENT);
+    ui_text_center("Exportar", bExport, 17, COL_ACCENT);
+    ui_tooltip(bExport, "Exportar", "Guarda el diseño como foto (PNG, JPG) o PDF");
     if (h && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) { if (A.popup == POP_EXPORT) A.popup = POP_NONE; else open_popup(POP_EXPORT, bExport); }
 }
 
@@ -4120,20 +4365,29 @@ static void icon_panel(PanelId p, float cx, float cy, Color c)
 }
 
 static const char *PANEL_NAMES[PANEL_COUNT] = { "Diseño", "Plantillas", "Elementos", "Dibujos", "Texto", "Imágenes", "Capas" };
+static const char *PANEL_TIPS[PANEL_COUNT] = {
+    "Color de fondo y tamaño del lienzo",
+    "Diseños ya hechos para empezar",
+    "Formas, líneas, marcos, adornos y letreros",
+    "Dibujos y emojis para añadir",
+    "Títulos y textos",
+    "Tus fotos e imágenes",
+    "Todo lo que hay en el diseño, por orden",
+};
 
 static void draw_rail(void)
 {
     int sh = ui_sh();
     DrawRectangle(0, TOPBAR_H, RAIL_W, sh - TOPBAR_H, COL_RAIL);
     for (int i = 0; i < PANEL_COUNT; i++) {
-        Rectangle r = { 4, TOPBAR_H + 8 + i * 72.0f, RAIL_W - 8, 66 };
+        Rectangle r = { 5, TOPBAR_H + 6 + i * 46.0f, RAIL_W - 10, 40 };
         bool active = A.panelOpen && A.panel == (PanelId)i;
         bool hover = ui_hover(r);
-        if (active || hover) DrawRectangleRounded(r, 0.2f, 6, active ? (Color){ 255, 255, 255, 30 } : (Color){ 255, 255, 255, 14 });
+        if (active || hover) DrawRectangleRounded(r, 0.25f, 6, active ? (Color){ 255, 255, 255, 30 } : (Color){ 255, 255, 255, 14 });
+        if (active) DrawRectangleRounded((Rectangle){ 1, r.y + 8, 3, r.height - 16 }, 1, 4, COL_ACCENT2);
         Color c = active ? WHITE : COL_RAIL_TXT;
-        icon_panel((PanelId)i, r.x + r.width / 2, r.y + 24, c);
-        float tw = ui_text_width(PANEL_NAMES[i], 13);
-        ui_text(PANEL_NAMES[i], r.x + (r.width - tw) / 2, r.y + 44, 13, c);
+        icon_panel((PanelId)i, r.x + r.width / 2, r.y + r.height / 2, c);
+        ui_tooltip_right(r, PANEL_NAMES[i], PANEL_TIPS[i]);
         if (hover && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
             if (active) A.panelOpen = false;
             else {
@@ -4548,7 +4802,7 @@ static float panel_clipart(float x, float y, float w)
         for (int i = first; i < last; i++) {
             int k = i - first;
             Rectangle cell = { x + (k % cols) * (cs + gap), y + (k / cols) * (cs + gap), cs, cs };
-            if (cell.y > ui_sh() || cell.y + cell.height < TOPBAR_H) continue;
+            if (cell.y > ui_sh() || cell.y + cell.height < TOPBAR_H + TOOLBAR_H * g_tbRows) continue;
             bool hover = ui_hover(cell);
             DrawRectangleRounded(cell, 0.18f, 6, hover ? COL_ACCENT_LT : COL_HOVER);
             Texture2D t = clip_thumb(i, &budget);
@@ -4601,7 +4855,7 @@ static float panel_text(float x, float y, float w)
         }
         Rectangle b = { x, y, w, 46 };
         y += 48;
-        if (b.y > ui_sh() || b.y + b.height < TOPBAR_H) continue; // fuera de la vista
+        if (b.y > ui_sh() || b.y + b.height < TOPBAR_H + TOOLBAR_H * g_tbRows) continue; // fuera de la vista
         bool hover = ui_hover(b);
         if (hover) DrawRectangleRounded(b, 0.2f, 6, COL_HOVER);
         DrawTextEx(font_get_preview(i), g_fonts[i].name, (Vector2){ b.x + 14, b.y + 9 }, 27, 0, COL_TEXT);
@@ -4723,13 +4977,14 @@ static void draw_panel(void)
 {
     if (!A.panelOpen) return;
     int sh = ui_sh();
-    Rectangle pr = { RAIL_W, TOPBAR_H, PANEL_W, sh - TOPBAR_H };
+    float top = TOPBAR_H + TOOLBAR_H * g_tbRows;   // la barra de herramientas va por encima, a lo ancho
+    Rectangle pr = { RAIL_W, top, PANEL_W, sh - top };
     DrawRectangleRec(pr, COL_PANEL);
     DrawLine((int)(pr.x + pr.width), (int)pr.y, (int)(pr.x + pr.width), sh, COL_BORDER);
-    ui_text_bold(PANEL_NAMES[A.panel], pr.x + 20, pr.y + 18, 22, COL_TEXT);
+    ui_text_bold(PANEL_NAMES[A.panel], pr.x + 20, pr.y + 14, 20, COL_TEXT);
 
     float bottomBar = A.panel == PANEL_LAYERS ? 64 : 0;
-    Rectangle content = { pr.x, pr.y + 56, pr.width, pr.height - 56 - bottomBar };
+    Rectangle content = { pr.x, pr.y + 48, pr.width, pr.height - 48 - bottomBar };
     if (ui_hover(content)) {
         A.panelScroll -= GetMouseWheelMove() * 60;
     }
@@ -4768,12 +5023,13 @@ static void draw_panel(void)
 }
 
 // ------------------------------------------------------------------ Barra de herramientas (según lo seleccionado)
+// Botones pequeños con dibujo; al dejar el ratón encima dicen qué hacen.
 
-static float tb_label(const char *t, float x, float y)
-{
-    ui_text(t, x, y + 4, 13, COL_MUTED);
-    return x;
-}
+#define TB_BTN 32      // lado de cada botón
+#define TB_GAP 4
+#define TB_PAD ((TOOLBAR_H - TB_BTN) / 2)
+
+static Rectangle g_tbLast;   // el último botón dibujado (para colgar de él una ventanita)
 
 // Si lo siguiente (de ancho w) no cabe en esta fila, empieza otra debajo
 static void tb_fit(float *x, float *y, float w)
@@ -4784,278 +5040,334 @@ static void tb_fit(float *x, float *y, float w)
     g_tbRowsNow++;
 }
 
-static float tb_slider(int id, const char *label, float x, float y, float w, float *field, float min, float max)
+static bool tb_icon_tone(float *x, float *y, int ic, const char *tip, const char *desc, bool active, Color tone)
 {
-    tb_label(label, x, y);
+    tb_fit(x, y, TB_BTN);
+    Rectangle r = { *x, *y + TB_PAD, TB_BTN, TB_BTN };
+    g_tbLast = r;
+    bool clicked = icon_button(r, ic, active, true, tone);
+    ui_tooltip(r, tip, desc);
+    *x += TB_BTN + TB_GAP;
+    return clicked;
+}
+
+static bool tb_icon(float *x, float *y, int ic, const char *tip, const char *desc, bool active)
+{
+    return tb_icon_tone(x, y, ic, tip, desc, active, COL_TEXT);
+}
+
+// Botón principal (Aplicar, Terminar): violeta, con dibujo
+static bool tb_icon_primary(float *x, float *y, int ic, const char *tip, const char *desc)
+{
+    tb_fit(x, y, TB_BTN);
+    Rectangle r = { *x, *y + TB_PAD, TB_BTN, TB_BTN };
+    bool hover = ui_hover(r);
+    DrawRectangleRounded(r, 0.25f, 6, hover ? (Color){ 92, 58, 240, 255 } : COL_ACCENT);
+    draw_icon(ic, r.x + r.width / 2, r.y + r.height / 2, WHITE, COL_ACCENT);
+    ui_tooltip(r, tip, desc);
+    *x += TB_BTN + TB_GAP;
+    return hover && IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
+}
+
+// Cuadro de color. outline = es el color del borde (se ve como un marco)
+static bool tb_swatch(float *x, float *y, Color c, bool selected, bool outline, const char *tip, const char *desc)
+{
+    tb_fit(x, y, 30);
+    Rectangle r = { *x + 2, *y + (TOOLBAR_H - 26) / 2.0f, 26, 26 };
+    g_tbLast = r;
+    bool clicked = ui_swatch(r, c, selected);
+    if (outline) {
+        Rectangle in = { r.x + 7, r.y + 7, r.width - 14, r.height - 14 };
+        DrawRectangleRec(in, COL_PANEL);
+        DrawRectangleLinesEx(in, 1, (Color){ 0, 0, 0, 40 });
+    }
+    ui_tooltip(r, tip, desc);
+    *x += 30 + TB_GAP + 2;
+    return clicked;
+}
+
+// Deslizador con un dibujo delante (sin letrero: lo dice al pasar el ratón)
+static float tb_slider(int id, int ic, const char *tip, const char *desc, float x, float *y, float w, float *field, float min, float max)
+{
+    tb_fit(&x, y, 26 + w + 10);
+    Rectangle area = { x, *y + TB_PAD, 26 + w + 6, TB_BTN };
+    draw_icon(ic, x + 12, *y + TOOLBAR_H / 2.0f, COL_MUTED, COL_PANEL);
     float v = *field;
-    int r = ui_slider(id, (Rectangle){ x + 4, y + 30, w - 8, 12 }, &v, min, max);
+    int r = ui_slider(id, (Rectangle){ x + 30, *y + TOOLBAR_H / 2.0f - 6, w - 4, 12 }, &v, min, max);
     if (r == 1) begin_change();
     if (r) *field = v;
-    return x + w + 14;
+    ui_tooltip(area, tip, desc);
+    return x + 26 + w + 12;
+}
+
+// Botón de texto pequeño (para los que no se entienden con un dibujo)
+static bool tb_text_btn(float *x, float *y, float w, const char *label, const char *tip, const char *desc, ButtonStyle st)
+{
+    tb_fit(x, y, w);
+    Rectangle r = { *x, *y + TB_PAD, w, TB_BTN };
+    g_tbLast = r;
+    bool clicked = ui_button(r, label, st);
+    ui_tooltip(r, tip, desc);
+    *x += w + TB_GAP;
+    return clicked;
 }
 
 static float tb_divider(float x, float y)
 {
     if (x <= g_tbLeft + 1) return x;
+    x += 3;
     DrawLine((int)x, (int)y + 10, (int)x, (int)y + TOOLBAR_H - 10, COL_BORDER);
-    return x + 14;
+    return x + 7;
+}
+
+// Texto de ayuda en gris, solo si cabe
+static void tb_hint(const char *hint, float x, float y, float reserve)
+{
+    if (x + ui_text_width(hint, 14) + reserve <= g_tbRight) ui_text(hint, x + 4, y + (TOOLBAR_H - 14) / 2.0f, 14, COL_MUTED);
+}
+
+static void tb_title(const char *t, float *x, float y)
+{
+    ui_text_bold(t, *x, y + (TOOLBAR_H - 16) / 2.0f, 16, COL_TEXT);
+    *x += MeasureTextEx(g_uiFontBold, t, 16, 0).x + 14;
+}
+
+// Elegir letra: cuadro con el nombre de la letra escrito con esa letra
+static void tb_font_box(Element *e, float *x, float *y)
+{
+    tb_fit(x, y, 150);
+    Rectangle fb = { *x, *y + TB_PAD, 150, TB_BTN };
+    bool h = ui_hover(fb);
+    DrawRectangleRounded(fb, 0.25f, 6, h ? COL_HOVER : WHITE);
+    DrawRectangleRoundedLinesEx(fb, 0.25f, 6, 1, COL_BORDER);
+    ui_scissor(fb.x, fb.y, fb.width - 24, fb.height);
+    DrawTextEx(font_get(e->font), font_name(e->font), (Vector2){ fb.x + 8, fb.y + 7 }, 18, 0, COL_TEXT);
+    EndScissorMode();
+    DrawTriangle((Vector2){ fb.x + fb.width - 18, fb.y + 13 }, (Vector2){ fb.x + fb.width - 13, fb.y + 19 }, (Vector2){ fb.x + fb.width - 8, fb.y + 13 }, COL_MUTED);
+    ui_tooltip(fb, "Tipo de letra", "Pulsa para elegir otra letra");
+    if (h && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) { A.fontScroll = 0; open_popup(POP_FONT, fb); }
+    *x += 150 + TB_GAP;
+}
+
+// Tamaño de letra: -  48  +
+static int tb_font_size(Element *e, float *x, float *y)
+{
+    tb_fit(x, y, 28 + 40 + 28);
+    int r = 0;
+    Rectangle m = { *x, *y + TB_PAD, 28, TB_BTN };
+    if (ui_button(m, "-", BTN_NORMAL)) r = -1;
+    ui_tooltip(m, "Letra más pequeña", NULL);
+    char sz[16];
+    snprintf(sz, sizeof(sz), "%.0f", e->fontSize);
+    Rectangle mid = { *x + 28, *y + TB_PAD, 40, TB_BTN };
+    ui_text_center(sz, mid, 17, COL_TEXT);
+    ui_tooltip(mid, "Tamaño de la letra", NULL);
+    Rectangle p = { *x + 68, *y + TB_PAD, 28, TB_BTN };
+    if (ui_button(p, "+", BTN_NORMAL)) r = 1;
+    ui_tooltip(p, "Letra más grande", NULL);
+    *x += 96 + TB_GAP + 4;
+    if (r) {
+        begin_change();
+        e->fontSize = r < 0 ? fmaxf(6, roundf(e->fontSize * 0.9f)) : fminf(1000, roundf(e->fontSize * 1.1f + 1));
+    }
+    return r;
 }
 
 static void draw_toolbar_items(Element *e, Rectangle tb, float x, float y);
 
 static void draw_toolbar(void)
 {
-    Rectangle cr = canvas_rect();
-    Rectangle tb = { cr.x, TOPBAR_H, cr.width, (float)TOOLBAR_H * g_tbRows };
+    // A lo ancho de toda la ventana (también encima del panel), como en los programas de dibujo
+    Rectangle tb = { RAIL_W, TOPBAR_H, (float)(ui_sw() - RAIL_W), (float)TOOLBAR_H * g_tbRows };
     DrawRectangleRec(tb, COL_PANEL);
     DrawLine((int)tb.x, (int)(tb.y + tb.height - 1), (int)(tb.x + tb.width), (int)(tb.y + tb.height - 1), COL_BORDER);
-    float x = tb.x + 16, y = tb.y;
+    float x = tb.x + 10, y = tb.y;
     g_tbLeft = x;
-    g_tbRight = tb.x + tb.width - 16;
+    g_tbRight = tb.x + tb.width - 10;
     g_tbRowsNow = 1;
     Element *e = selected();
     draw_toolbar_items(e, tb, x, y);
     if (g_tbRowsNow != g_tbRows) { g_tbRows = g_tbRowsNow; }
 }
 
+// Botones de la derecha (ordenar, duplicar, bloquear, borrar). Devuelve true si se pulsó alguno.
+static void tb_right_buttons(float x, float *y, int n, const int *ics, const char *const *tips, const char *const *descs, int *pressed)
+{
+    float need = n * (TB_BTN + TB_GAP) + 10;
+    if (x + need > g_tbRight) { *y += TOOLBAR_H; g_tbRowsNow++; }
+    float bx = g_tbRight - n * (TB_BTN + TB_GAP) + TB_GAP;
+    bx = tb_divider(bx - 10, *y);
+    *pressed = -1;
+    for (int i = 0; i < n; i++) {
+        float yy = *y;
+        if (tb_icon_tone(&bx, &yy, ics[i], tips[i], descs[i], false, ics[i] == IC_DELETE ? COL_DANGER : COL_TEXT)) *pressed = i;
+    }
+}
+
 static void draw_toolbar_items(Element *e, Rectangle tb, float x, float y)
 {
-
+    (void)tb;
     if (!e && g_multiN >= 2) {
         char t[80];
         snprintf(t, sizeof(t), "%d objetos seleccionados", g_multiN);
-        ui_text_bold(t, x, y + 18, 17, COL_TEXT);
-        x += ui_text_width(t, 17) + 20;
-        float need = 76 + 92 + 88 + 190 + 4 * 6;
-        const char *hint = "Arrástralos para moverlos; las esquinas cambian el tamaño.";
-        if (x + ui_text_width(hint, 15) + 20 + need <= g_tbRight) ui_text(hint, x, y + 19, 15, COL_MUTED);
-        else if (x + need > g_tbRight) { y += TOOLBAR_H; g_tbRowsNow++; }
-        float bx = tb.x + tb.width - 16;
-        bx -= 76;
-        if (ui_button((Rectangle){ bx, y + 10, 76, 36 }, "Borrar", BTN_DANGER)) cmd_delete();
-        bx -= 6 + 92;
-        if (ui_button((Rectangle){ bx, y + 10, 92, 36 }, "Bloquear", BTN_GHOST)) {
+        tb_title(t, &x, y);
+        if (tb_icon_primary(&x, &y, IC_MERGE, "Unir en una imagen", "Junta todo lo seleccionado en una sola imagen")) cmd_merge();
+        tb_hint("Arrástralos para moverlos; las esquinas cambian el tamaño.", x, y, 3 * (TB_BTN + TB_GAP) + 20);
+        static const int ics[3] = { IC_DUPLICATE, IC_LOCK, IC_DELETE };
+        static const char *tips[3] = { "Duplicar (Ctrl+D)", "Bloquear", "Borrar (Supr)" };
+        static const char *descs[3] = { "Hace una copia de lo seleccionado", "Que no se mueva sin querer", "Quita lo seleccionado del diseño" };
+        int p;
+        tb_right_buttons(x, &y, 3, ics, tips, descs, &p);
+        if (p == 0) cmd_duplicate();
+        else if (p == 1) {
             begin_change();
             for (int i = 0; i < A.doc.count; i++) if (g_multi[i]) A.doc.el[i].locked = true;
             select_index(-1);
             toast("Bloqueados. Para soltar uno, púlsalo y elige \"Desbloquear\".");
-        }
-        bx -= 6 + 88;
-        if (ui_button((Rectangle){ bx, y + 10, 88, 36 }, "Duplicar", BTN_GHOST)) cmd_duplicate();
-        bx -= 6 + 190;
-        if (ui_button((Rectangle){ bx, y + 10, 190, 36 }, "Unir en una imagen", BTN_PRIMARY)) cmd_merge();
+        } else if (p == 2) cmd_delete();
         return;
     }
     if (e && A.imgTool && e->type == EL_IMAGE) {
         const char *title = A.imgTool == IT_CROP ? "Recortar" : A.imgTool == IT_CIRCLE ? "Recorte redondo" : "Borrador";
-        ui_text_bold(title, x, y + 18, 17, COL_TEXT);
-        x += ui_text_width(title, 17) + 30;
+        tb_title(title, &x, y);
         if (A.imgTool == IT_ERASE) {
-            const char *md[2] = { "Borrar", "Recuperar" };
-            float mw[2] = { 90, 116 };
-            for (int i = 0; i < 2; i++) {
-                Rectangle b = { x, y + 10, mw[i], 36 };
-                bool act = g_erRestore == (i == 1);
-                if (act) DrawRectangleRounded(b, 0.25f, 6, COL_ACCENT_LT);
-                if (ui_button(b, md[i], BTN_GHOST)) g_erRestore = i == 1;
-                if (act) ui_text_center(md[i], b, 17, COL_ACCENT);
-                x += mw[i] + 4;
-            }
-            x += 10;
-            tb_fit(&x, &y, 170);
-            tb_label("Tamaño del pincel", x, y);
-            ui_slider(30, (Rectangle){ x + 4, y + 30, 150 - 8, 12 }, &g_erSize, fmaxf(1, fmaxf(e->w, e->h) * 0.005f), fmaxf(e->w, e->h) * 0.2f);
-            x += 164;
-            tb_fit(&x, &y, 150 + 124);
-            if (ui_button_enabled((Rectangle){ x, y + 10, 150, 36 }, "Deshacer trazo", BTN_NORMAL, g_erUndoN > 0)) eraser_undo();
-            x += 160;
-            if (ui_button((Rectangle){ x, y + 10, 110, 36 }, "Terminar", BTN_PRIMARY)) img_tool_stop();
-            x += 124;
-            const char *hint = g_erRestore ? "Pasa por encima para que vuelva lo borrado." : "Pasa por encima con el botón pulsado para borrar.";
-            if (x + ui_text_width(hint, 15) <= g_tbRight) ui_text(hint, x, y + 19, 15, COL_MUTED);
+            if (tb_icon(&x, &y, IC_ERASER, "Borrar", "Pasa por encima para borrar trozos de la foto", !g_erRestore)) g_erRestore = false;
+            if (tb_icon(&x, &y, IC_BRUSH, "Recuperar", "Pasa por encima para que vuelva lo borrado", g_erRestore)) g_erRestore = true;
+            x = tb_divider(x, y);
+            Element *el = e;
+            float lo = fmaxf(1, fmaxf(el->w, el->h) * 0.005f), hi = fmaxf(el->w, el->h) * 0.2f;
+            x = tb_slider(30, IC_PEN_SIZE, "Tamaño del pincel", "Lo gordo que borra o recupera", x, &y, 110, &g_erSize, lo, hi);
+            x = tb_divider(x, y);
+            tb_fit(&x, &y, 2 * (TB_BTN + TB_GAP));
+            Rectangle ub = { x, y + TB_PAD, TB_BTN, TB_BTN };
+            if (icon_button(ub, IC_UNDO, false, g_erUndoN > 0, COL_TEXT)) eraser_undo();
+            ui_tooltip(ub, "Deshacer trazo", "Quita la última pasada del borrador");
+            x += TB_BTN + TB_GAP;
+            if (tb_icon_primary(&x, &y, IC_CHECK, "Terminar", "Guarda lo borrado y vuelve")) img_tool_stop();
+            tb_hint(g_erRestore ? "Pasa por encima para que vuelva lo borrado." : "Pasa por encima con el botón pulsado para borrar.", x, y, 0);
         } else {
             if (A.imgTool == IT_CIRCLE) {
-                tb_fit(&x, &y, 130);
-                tb_label("Forma (pulsa)", x, y);
-                if (ui_button((Rectangle){ x, y + 18, 120, 32 }, A.cropFree ? "Óvalo" : "Círculo", BTN_NORMAL)) {
-                    A.cropFree = !A.cropFree;
-                    if (!A.cropFree) {   // vuelve a círculo: el lado más corto manda
-                        float s = fminf(A.cropB.x - A.cropA.x, A.cropB.y - A.cropA.y) / 2;
-                        Vector2 c = { (A.cropA.x + A.cropB.x) / 2, (A.cropA.y + A.cropB.y) / 2 };
-                        A.cropA = (Vector2){ c.x - s, c.y - s };
-                        A.cropB = (Vector2){ c.x + s, c.y + s };
-                    }
+                if (tb_icon(&x, &y, IC_CIRCLE, "Círculo", "Recorte redondo perfecto", !A.cropFree) && A.cropFree) {
+                    A.cropFree = false;   // vuelve a círculo: el lado más corto manda
+                    float s = fminf(A.cropB.x - A.cropA.x, A.cropB.y - A.cropA.y) / 2;
+                    Vector2 c = { (A.cropA.x + A.cropB.x) / 2, (A.cropA.y + A.cropB.y) / 2 };
+                    A.cropA = (Vector2){ c.x - s, c.y - s };
+                    A.cropB = (Vector2){ c.x + s, c.y + s };
                 }
-                x += 134;
+                if (tb_icon(&x, &y, IC_OVAL, "Óvalo", "Recorte redondo estirado", A.cropFree)) A.cropFree = true;
+                x = tb_divider(x, y);
             }
-            tb_fit(&x, &y, 150 + 110 + 14);
-            if (ui_button((Rectangle){ x, y + 10, 150, 36 }, "Aplicar recorte", BTN_PRIMARY)) crop_apply();
-            x += 160;
-            if (ui_button((Rectangle){ x, y + 10, 110, 36 }, "Cancelar", BTN_NORMAL)) img_tool_stop();
-            x += 124;
-            const char *hint = "Arrastra las esquinas o el recuadro. Enter = aplicar, Esc = cancelar.";
-            if (x + ui_text_width(hint, 15) <= g_tbRight) ui_text(hint, x, y + 19, 15, COL_MUTED);
+            if (tb_icon_primary(&x, &y, IC_CHECK, "Aplicar recorte (Enter)", "Corta la foto por el recuadro")) crop_apply();
+            if (tb_icon(&x, &y, IC_CLOSE, "Cancelar (Esc)", "Deja la foto como estaba", false)) img_tool_stop();
+            tb_hint("Arrastra las esquinas o el recuadro. Enter = aplicar, Esc = cancelar.", x, y, 0);
         }
         return;
     }
     if (!e && A.penMode) {
-        ui_text_bold("Dibujar a mano", x, y + 18, 17, COL_TEXT);
-        x += ui_text_width("Dibujar a mano", 17) + 20;
-        tb_label("Color", x, y);
-        Rectangle sw = { x, y + 20, 30, 28 };
-        if (ui_swatch(sw, g_penColor, A.popup == POP_COLOR && A.colorTarget == COLOR_PEN)) open_color(COLOR_PEN, sw);
-        x += 56;
-        tb_label("Grosor", x, y);
+        tb_title("Dibujar a mano", &x, y);
+        if (tb_swatch(&x, &y, g_penColor, A.popup == POP_COLOR && A.colorTarget == COLOR_PEN, false, "Color del lápiz", NULL)) open_color(COLOR_PEN, g_tbLast);
         float pw = g_penWidth;
-        ui_slider(7, (Rectangle){ x + 4, y + 30, 140 - 8, 12 }, &pw, 1, fmaxf(40, fminf(A.doc.w, A.doc.h) * 0.06f));
+        x = tb_slider(7, IC_PEN_SIZE, "Grosor del lápiz", NULL, x, &y, 110, &pw, 1, fmaxf(40, fminf(A.doc.w, A.doc.h) * 0.06f));
         g_penWidth = pw;
-        DrawCircleV((Vector2){ x + 158, y + 28 }, fminf(14, g_penWidth * A.cam.zoom / 2 + 1), g_penColor);
-        x += 186;
-        tb_fit(&x, &y, 110);
-        if (ui_button((Rectangle){ x, y + 10, 110, 36 }, "Terminar", BTN_PRIMARY)) A.penMode = false;
-        x += 124;
-        const char *hint = "Arrastra el ratón sobre el lienzo para dibujar.";
-        if (x + ui_text_width(hint, 15) <= g_tbRight) ui_text(hint, x, y + 19, 15, COL_MUTED);
+        DrawCircleV((Vector2){ x + 6, y + TOOLBAR_H / 2.0f }, fminf(14, g_penWidth * A.cam.zoom / 2 + 1), g_penColor);
+        x += 26;
+        if (tb_icon_primary(&x, &y, IC_CHECK, "Terminar", "Deja de dibujar a mano")) A.penMode = false;
+        tb_hint("Arrastra el ratón sobre el lienzo para dibujar.", x, y, 0);
         return;
     }
     if (!e) {
-        tb_label("Fondo", x, y);
-        Rectangle sw = { x, y + 20, 30, 28 };
-        if (ui_swatch(sw, A.doc.bg, false)) open_color(COLOR_BG, sw);
-        x += 60;
+        if (tb_swatch(&x, &y, A.doc.bg, false, false, "Color de fondo", "El color de todo el lienzo")) open_color(COLOR_BG, g_tbLast);
         x = tb_divider(x, y);
         char s[80];
         snprintf(s, sizeof(s), "Lienzo de %d × %d px", A.doc.w, A.doc.h);
-        ui_text(s, x, y + 18, 17, COL_TEXT);
-        x += ui_text_width(s, 17) + 14;
-        tb_fit(&x, &y, 150);
-        if (ui_button((Rectangle){ x, y + 10, 150, 36 }, "Cambiar tamaño", BTN_NORMAL)) { A.panel = PANEL_DESIGN; A.panelOpen = true; A.panelScroll = 0; }
-        x += 164;
-        const char *hint = "Elige algo en el panel de la izquierda para añadirlo.";
-        if (x + ui_text_width(hint, 15) <= g_tbRight) ui_text(hint, x, y + 19, 15, COL_MUTED);
+        ui_text(s, x, y + (TOOLBAR_H - 16) / 2.0f, 16, COL_TEXT);
+        x += ui_text_width(s, 16) + 8;
+        if (tb_icon(&x, &y, IC_RESIZE, "Cambiar tamaño", "Elige otra medida para el lienzo", false)) { A.panel = PANEL_DESIGN; A.panelOpen = true; A.panelScroll = 0; }
+        tb_hint("Elige algo en el panel de la izquierda para añadirlo.", x + 8, y, 0);
         return;
     }
 
     bool shape = IS_SHAPE(e->type);
     if (e->type == EL_IMAGE && !e->locked) {
-        // Editar la imagen: recortar, borrar, brillo, contraste y color
-        tb_fit(&x, &y, 108);
-        if (ui_button((Rectangle){ x, y + 10, 100, 36 }, "Recortar", BTN_NORMAL)) img_tool_begin(IT_CROP);
-        x += 106;
-        tb_fit(&x, &y, 156);
-        if (ui_button((Rectangle){ x, y + 10, 150, 36 }, "Recorte redondo", BTN_NORMAL)) img_tool_begin(IT_CIRCLE);
-        x += 156;
-        tb_fit(&x, &y, 110);
-        if (ui_button((Rectangle){ x, y + 10, 100, 36 }, "Borrador", BTN_NORMAL)) img_tool_begin(IT_ERASE);
-        x += 114;
-        tb_fit(&x, &y, 14 + 132);
+        // Editar la imagen: recortar, borrar, luz, estilos, girar...
+        if (tb_icon(&x, &y, IC_CROP, "Recortar", "Quita los bordes que sobran de la foto", false)) img_tool_begin(IT_CROP);
+        if (tb_icon(&x, &y, IC_CROP_ROUND, "Recorte redondo", "Deja la foto en círculo u óvalo", false)) img_tool_begin(IT_CIRCLE);
+        if (tb_icon(&x, &y, IC_ERASER, "Borrador", "Borra trozos de la foto a mano", false)) img_tool_begin(IT_ERASE);
         x = tb_divider(x, y);
         bool adjOn = img_adjusted(e);
-        Rectangle ab = { x, y + 10, 126, 36 };
-        if (adjOn) DrawRectangleRounded(ab, 0.25f, 6, COL_ACCENT_LT);
-        if (ui_button(ab, "Ajustar luz", adjOn ? BTN_GHOST : BTN_NORMAL)) { if (A.popup == POP_ADJUST) A.popup = POP_NONE; else open_popup(POP_ADJUST, ab); }
-        if (adjOn) ui_text_center("Ajustar luz", ab, 17, COL_ACCENT);
-        x += 132;
-        tb_fit(&x, &y, 96);
-        Rectangle sb = { x, y + 10, 90, 36 };
-        if (ui_button(sb, "Estilos", BTN_NORMAL)) { if (A.popup == POP_STYLES) A.popup = POP_NONE; else open_popup(POP_STYLES, sb); }
-        x += 96;
-        tb_fit(&x, &y, 82 + 92);
-        if (ui_button((Rectangle){ x, y + 10, 76, 36 }, "Girar", BTN_NORMAL)) img_rotate_flip(true);
-        x += 82;
-        if (ui_button((Rectangle){ x, y + 10, 86, 36 }, "Voltear", BTN_NORMAL)) img_rotate_flip(false);
-        x += 92;
-        tb_fit(&x, &y, 156);
-        Rectangle wb2 = { x, y + 10, 150, 36 };
-        if (ui_button(wb2, "Tamaño y peso", BTN_NORMAL)) { if (A.popup == POP_WEIGHT) A.popup = POP_NONE; else open_popup(POP_WEIGHT, wb2); }
-        x += 156;
+        if (tb_icon(&x, &y, IC_LIGHT, "Ajustar luz", "Brillo, contraste, color y nitidez", adjOn || A.popup == POP_ADJUST)) { if (A.popup == POP_ADJUST) A.popup = POP_NONE; else open_popup(POP_ADJUST, g_tbLast); }
+        if (tb_icon(&x, &y, IC_STYLES, "Estilos", "Filtros ya hechos: vivo, antiguo, blanco y negro...", A.popup == POP_STYLES)) { if (A.popup == POP_STYLES) A.popup = POP_NONE; else open_popup(POP_STYLES, g_tbLast); }
+        if (tb_icon(&x, &y, IC_ROTATE, "Girar", "Gira la foto un cuarto de vuelta", false)) img_rotate_flip(true);
+        if (tb_icon(&x, &y, IC_FLIP, "Voltear", "Da la vuelta a la foto como en un espejo", false)) img_rotate_flip(false);
+        if (tb_icon(&x, &y, IC_WEIGHT, "Tamaño y peso", "Hace la foto más ligera para la web (JPG/PNG)", A.popup == POP_WEIGHT)) { if (A.popup == POP_WEIGHT) A.popup = POP_NONE; else open_popup(POP_WEIGHT, g_tbLast); }
+        x = tb_divider(x, y);
+        if (tb_icon(&x, &y, IC_WAND, A.wand ? "Terminar lápiz mágico" : "Lápiz mágico", "Separa un dibujo del fondo tocándolo o rodeándolo", A.wand)) {
+            A.wand = !A.wand;
+            A.fixText = false;
+            if (A.wand) toast("Toca un dibujo, o rodéalo arrastrando, para separarlo del fondo");
+        }
+        bool ocrOn = A.ocrMode && A.ocrElem == A.sel;
+        if (tb_icon(&x, &y, IC_OCR, ocrOn ? "Terminar de editar textos" : "Editar textos de la imagen", "Lee las letras de la foto para cambiarlas", ocrOn)) {
+            A.wand = false;
+            A.fixText = false;
+            if (ocrOn) A.ocrMode = false;
+            else if (A.ocrMode == false && A.ocrAsset == e->asset && A.ocrElem == A.sel && g_ocrNB > 0) A.ocrMode = true;
+            else {
+                toast("Leyendo los textos de la imagen... (tarda unos segundos)");
+                A.ocrPending = 2;
+            }
+        }
+        if (A.wand || A.fixText) x = tb_slider(5, IC_TOLERANCE, "Parecido al fondo", "Cuánto se parece lo que se quita al fondo", x, &y, 90, &A.wandTol, 0, 1);
         x = tb_divider(x, y);
     }
     if (e->type != EL_IMAGE) {
-        tb_label(e->type == EL_BANNER ? "Cinta" : (e->type == EL_TEXT || IS_LINE(e->type) || IS_DECOR(e->type)) ? "Color" : "Relleno", x, y);
-        Rectangle sw = { x, y + 20, 30, 28 };
-        if (ui_swatch(sw, e->fill, A.popup == POP_COLOR && A.colorTarget == COLOR_FILL)) open_color(COLOR_FILL, sw);
-        x += 56;
+        const char *lbl = e->type == EL_BANNER ? "Color de la cinta" : (e->type == EL_TEXT || IS_LINE(e->type) || IS_DECOR(e->type)) ? "Color" : "Color de relleno";
+        if (tb_swatch(&x, &y, e->fill, A.popup == POP_COLOR && A.colorTarget == COLOR_FILL, false, lbl, "Pulsa para elegir otro color")) open_color(COLOR_FILL, g_tbLast);
     }
     if (e->type == EL_IMAGE && e->tint) {
-        tb_label("Color", x, y);
-        Rectangle sw = { x, y + 20, 30, 28 };
-        if (ui_swatch(sw, e->fill, A.popup == POP_COLOR && A.colorTarget == COLOR_FILL)) open_color(COLOR_FILL, sw);
-        x += 56;
+        if (tb_swatch(&x, &y, e->fill, A.popup == POP_COLOR && A.colorTarget == COLOR_FILL, false, "Color del dibujo", "Pulsa para elegir otro color")) open_color(COLOR_FILL, g_tbLast);
     }
     if (shape || e->type == EL_IMAGE || e->type == EL_BANNER) {
-        tb_fit(&x, &y, 52 + 110);
-        tb_label("Borde", x, y);
-        Rectangle sw = { x, y + 20, 30, 28 };
         Color bc = e->strokeW > 0 ? e->stroke : BLANK;
-        if (ui_swatch(sw, bc, A.popup == POP_COLOR && A.colorTarget == COLOR_STROKE)) open_color(COLOR_STROKE, sw);
-        x += 52;
-        x = tb_slider(1, "Grosor del borde", x, y, 110, &e->strokeW, 0, fmaxf(4, fminf(e->w, e->h) * 0.25f));
+        if (tb_swatch(&x, &y, bc, A.popup == POP_COLOR && A.colorTarget == COLOR_STROKE, true, "Color del borde", "Pulsa para elegir el color del borde")) open_color(COLOR_STROKE, g_tbLast);
+        x = tb_slider(1, IC_THICK, "Grosor del borde", "0 = sin borde", x, &y, 80, &e->strokeW, 0, fmaxf(4, fminf(e->w, e->h) * 0.25f));
     }
     if (IS_LINE(e->type)) {
-        tb_fit(&x, &y, 110);
-        x = tb_slider(2, "Grosor", x, y, 110, &e->strokeW, 1, fmaxf(10, fmaxf(e->w, e->h) * 0.15f));
+        x = tb_slider(2, IC_THICK, "Grosor de la línea", NULL, x, &y, 80, &e->strokeW, 1, fmaxf(10, fmaxf(e->w, e->h) * 0.15f));
         if ((e->type == EL_LINE || e->type == EL_ARROW) && e->h < e->strokeW * 3) e->h = e->strokeW * 3;
     }
-    // Línea continua, discontinua o de puntos (también el borde de las formas)
     // Marcos, adornos y letreros: diseño, grosor, tamaño y texto
     if (IS_DECOR(e->type) || e->type == EL_BANNER) {
         int nv = e->type == EL_FRAME ? FRAME_VARIANTS : e->type == EL_ORNAMENT ? ORNAMENT_VARIANTS : BANNER_VARIANTS;
         const char *vn = e->type == EL_FRAME ? frame_variant_name(e->variant) : e->type == EL_ORNAMENT ? ornament_variant_name(e->variant) : banner_variant_name(e->variant);
-        tb_fit(&x, &y, 170);
-        tb_label("Diseño (pulsa para cambiar)", x, y);
-        if (ui_button((Rectangle){ x, y + 18, 162, 32 }, vn, BTN_NORMAL)) { begin_change(); e->variant = (e->variant + 1) % nv; }
-        x += 176;
+        float vw = fmaxf(90, ui_text_width(vn, 17) + 24);
+        if (tb_text_btn(&x, &y, vw, vn, "Diseño", "Pulsa para pasar al siguiente diseño", BTN_NORMAL)) { begin_change(); e->variant = (e->variant + 1) % nv; }
     }
-    if (IS_DECOR(e->type)) {
-        tb_fit(&x, &y, 110);
-        x = tb_slider(9, "Grosor", x, y, 110, &e->strokeW, 0.5f, fmaxf(8, fminf(e->w, e->h) * 0.04f));
-    }
+    if (IS_DECOR(e->type)) x = tb_slider(9, IC_THICK, "Grosor", "Lo gordas que son las líneas", x, &y, 80, &e->strokeW, 0.5f, fmaxf(8, fminf(e->w, e->h) * 0.04f));
     if (e->type == EL_FRAME) {
-        tb_fit(&x, &y, 110);
-        x = tb_slider(10, "Tamaño adornos", x, y, 110, &e->roundness, 0, 1);
-        tb_fit(&x, &y, 130);
-        if (ui_button((Rectangle){ x, y + 10, 122, 36 }, "Rodear todo", BTN_NORMAL)) {
+        x = tb_slider(10, IC_SIZE, "Tamaño de los adornos", NULL, x, &y, 80, &e->roundness, 0, 1);
+        if (tb_icon(&x, &y, IC_FIT_FRAME, "Rodear todo", "Pone el marco alrededor de todo el lienzo", false)) {
             begin_change();
             float m = fminf(A.doc.w, A.doc.h) * 0.03f;
             e->rotation = 0;
             e->x = m; e->y = m; e->w = A.doc.w - 2 * m; e->h = A.doc.h - 2 * m;
         }
-        x += 136;
     }
     if (e->type == EL_BANNER) {
-        tb_fit(&x, &y, 110);
-        x = tb_slider(11, "Curva", x, y, 110, &e->bend, -1, 1);
-        tb_fit(&x, &y, 56);
-        tb_label("Letras", x, y);
-        Rectangle sw = { x, y + 20, 30, 28 };
-        if (ui_swatch(sw, e->textColor, A.popup == POP_COLOR && A.colorTarget == COLOR_BTEXT)) open_color(COLOR_BTEXT, sw);
-        x += 56;
-        tb_fit(&x, &y, 180 + 124 + 260);
-        Rectangle fb = { x, y + 10, 170, 36 };
-        bool h = ui_hover(fb);
-        DrawRectangleRounded(fb, 0.25f, 6, h ? COL_HOVER : WHITE);
-        DrawRectangleRoundedLinesEx(fb, 0.25f, 6, 1, COL_BORDER);
-        ui_scissor(fb.x, fb.y, fb.width - 26, fb.height);
-        DrawTextEx(font_get(e->font), font_name(e->font), (Vector2){ fb.x + 10, fb.y + 8 }, 19, 0, COL_TEXT);
-        EndScissorMode();
-        DrawTriangle((Vector2){ fb.x + fb.width - 20, fb.y + 15 }, (Vector2){ fb.x + fb.width - 15, fb.y + 21 }, (Vector2){ fb.x + fb.width - 10, fb.y + 15 }, COL_MUTED);
-        if (h && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) { A.fontScroll = 0; open_popup(POP_FONT, fb); }
-        x += 180;
-        if (ui_button((Rectangle){ x, y + 10, 32, 36 }, "-", BTN_NORMAL)) { begin_change(); e->fontSize = fmaxf(6, roundf(e->fontSize * 0.9f)); }
-        char sz[16];
-        snprintf(sz, sizeof(sz), "%.0f", e->fontSize);
-        ui_text_center(sz, (Rectangle){ x + 32, y + 10, 48, 36 }, 18, COL_TEXT);
-        if (ui_button((Rectangle){ x + 80, y + 10, 32, 36 }, "+", BTN_NORMAL)) { begin_change(); e->fontSize = fminf(1000, roundf(e->fontSize * 1.1f + 1)); }
-        x += 124;
+        x = tb_slider(11, IC_CURVE, "Curva", "Dobla el letrero hacia arriba o hacia abajo", x, &y, 80, &e->bend, -1, 1);
+        if (tb_swatch(&x, &y, e->textColor, A.popup == POP_COLOR && A.colorTarget == COLOR_BTEXT, false, "Color de las letras", NULL)) open_color(COLOR_BTEXT, g_tbLast);
+        tb_fit(&x, &y, 154 + 104 + 210);
+        tb_font_box(e, &x, &y);
+        tb_font_size(e, &x, &y);
         // El texto del letrero se escribe aquí
         static char buf[TEXT_MAX];
         static int bufFor = -1;
         if (bufFor != A.sel || (!ui_textbox_focused() && strcmp(buf, e->text) != 0)) { strncpy(buf, e->text, TEXT_MAX - 1); bufFor = A.sel; }
-        tb_label("Texto del letrero", x, y);
         char before[TEXT_MAX];
         strcpy(before, buf);
-        if (ui_textbox(TB_BANNER_TEXT, (Rectangle){ x, y + 18, 250, 34 }, buf, TEXT_MAX, NULL)) {
+        Rectangle tbx = { x, y + TB_PAD, 200, TB_BTN };
+        ui_tooltip(tbx, "Texto del letrero", "Escribe aquí lo que pone el letrero");
+        if (ui_textbox(TB_BANNER_TEXT, tbx, buf, TEXT_MAX, NULL)) {
             if (g_bannerFresh) {   // lo primero que escribes sustituye al texto de ejemplo
                 size_t bl = strlen(before);
                 if (strlen(buf) > bl && strncmp(buf, before, bl) == 0) memmove(buf, buf + bl, strlen(buf + bl) + 1);
@@ -5070,140 +5382,73 @@ static void draw_toolbar_items(Element *e, Rectangle tb, float x, float y)
             A.dirty = true;
         }
         if (!ui_textbox_focused()) g_bannerFresh = false;
-        x += 264;
+        x += 210;
     }
     if (IS_LINE(e->type) || shape || IS_DECOR(e->type) || e->type == EL_BANNER) {
+        // Línea continua, discontinua o de puntos (también el borde de las formas)
         if (IS_LINE(e->type) || shape) {
-        static const char *styles[3] = { "Continua", "Discontinua", "De puntos" };
-        tb_fit(&x, &y, 128);
-        tb_label(shape ? "Tipo de borde" : "Tipo de línea", x, y);
-        if (ui_button((Rectangle){ x, y + 18, 120, 32 }, styles[e->lineStyle % 3], BTN_NORMAL)) {
-            begin_change();
-            e->lineStyle = (e->lineStyle + 1) % 3;
-            if (shape && e->strokeW <= 0) { e->strokeW = fmaxf(6, fminf(e->w, e->h) * 0.05f); if (e->stroke.a == 0) e->stroke = (Color){ 40, 30, 80, 255 }; }
-        }
-        x += 134;
+            static const int lic[3] = { IC_LINE_SOLID, IC_LINE_DASH, IC_LINE_DOT };
+            static const char *ln[3] = { "Línea continua", "Línea discontinua", "Línea de puntos" };
+            x = tb_divider(x, y);
+            for (int i = 0; i < 3; i++) {
+                if (tb_icon(&x, &y, lic[i], ln[i], shape ? "Cómo es el borde de la forma" : "Cómo es la línea", e->lineStyle % 3 == i)) {
+                    begin_change();
+                    e->lineStyle = i;
+                    if (shape && e->strokeW <= 0) { e->strokeW = fmaxf(6, fminf(e->w, e->h) * 0.05f); if (e->stroke.a == 0) e->stroke = (Color){ 40, 30, 80, 255 }; }
+                }
+            }
         }
         // Sombra o relieve 3D
-        static const char *fxn[3] = { "Ninguno", "Sombra", "Relieve 3D" };
+        static const int fic[3] = { IC_FX_NONE, IC_FX_SHADOW, IC_FX_RELIEF };
+        static const char *fxn[3] = { "Sin efecto", "Sombra", "Relieve 3D" };
+        static const char *fxd[3] = { "Sin sombra ni relieve", "Pone una sombra detrás", "Le da volumen, como si saliera" };
         int cur = e->effect == FX_SHADOW ? 1 : e->effect == FX_RELIEF ? 2 : 0;
-        tb_fit(&x, &y, 120 + (cur ? 110 : 0));
-        tb_label("Efecto", x, y);
-        Rectangle fb = { x, y + 18, 112, 32 };
-        if (cur) DrawRectangleRounded(fb, 0.25f, 6, COL_ACCENT_LT);
-        if (ui_button(fb, fxn[cur], cur ? BTN_GHOST : BTN_NORMAL)) {
-            begin_change();
-            cur = (cur + 1) % 3;
-            e->effect = cur == 1 ? FX_SHADOW : cur == 2 ? FX_RELIEF : FX_NONE;
-            if (e->effect != FX_NONE) e->effectColor = effect_default_color(e, e->effect);
+        x = tb_divider(x, y);
+        for (int i = 0; i < 3; i++) {
+            if (tb_icon(&x, &y, fic[i], fxn[i], fxd[i], cur == i) && cur != i) {
+                begin_change();
+                cur = i;
+                e->effect = cur == 1 ? FX_SHADOW : cur == 2 ? FX_RELIEF : FX_NONE;
+                if (e->effect != FX_NONE) e->effectColor = effect_default_color(e, e->effect);
+            }
         }
-        if (cur) ui_text_center(fxn[cur], fb, 17, COL_ACCENT);
-        x += 126;
-        if (cur) x = tb_slider(8, cur == 2 ? "Profundidad" : "Distancia", x, y, 100, &e->effectAmount, 0, 1);
+        if (cur) x = tb_slider(8, IC_FX_SHADOW, cur == 2 ? "Profundidad" : "Distancia de la sombra", NULL, x, &y, 80, &e->effectAmount, 0, 1);
     }
-    if (e->type == EL_RECT) tb_fit(&x, &y, 100);
-    if (e->type == EL_RECT) x = tb_slider(3, "Esquinas", x, y, 100, &e->roundness, 0, 1);
+    if (e->type == EL_RECT) x = tb_slider(3, IC_CORNERS, "Esquinas redondas", "Más a la derecha, más redondas", x, &y, 80, &e->roundness, 0, 1);
 
     if (e->type == EL_TEXT) {
-        tb_fit(&x, &y, 14 + 180 + 124);
         x = tb_divider(x, y);
-        Rectangle fb = { x, y + 10, 170, 36 };
-        bool h = ui_hover(fb);
-        DrawRectangleRounded(fb, 0.25f, 6, h ? COL_HOVER : WHITE);
-        DrawRectangleRoundedLinesEx(fb, 0.25f, 6, 1, COL_BORDER);
-        ui_scissor(fb.x, fb.y, fb.width - 26, fb.height);
-        DrawTextEx(font_get(e->font), font_name(e->font), (Vector2){ fb.x + 10, fb.y + 8 }, 19, 0, COL_TEXT);
-        EndScissorMode();
-        DrawTriangle((Vector2){ fb.x + fb.width - 20, fb.y + 15 }, (Vector2){ fb.x + fb.width - 15, fb.y + 21 }, (Vector2){ fb.x + fb.width - 10, fb.y + 15 }, COL_MUTED);
-        if (h && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) { A.fontScroll = 0; open_popup(POP_FONT, fb); }
-        x += 180;
-        // Tamaño de letra
-        if (ui_button((Rectangle){ x, y + 10, 32, 36 }, "-", BTN_NORMAL)) { begin_change(); e->fontSize = fmaxf(6, roundf(e->fontSize * 0.9f)); fix_text_height(e); }
-        char sz[16];
-        snprintf(sz, sizeof(sz), "%.0f", e->fontSize);
-        ui_text_center(sz, (Rectangle){ x + 32, y + 10, 48, 36 }, 18, COL_TEXT);
-        if (ui_button((Rectangle){ x + 80, y + 10, 32, 36 }, "+", BTN_NORMAL)) { begin_change(); e->fontSize = fminf(1000, roundf(e->fontSize * 1.1f + 1)); fix_text_height(e); }
-        x += 124;
-        tb_fit(&x, &y, 96 + 170);
-        Rectangle fxb = { x, y + 10, 86, 36 };
+        tb_font_box(e, &x, &y);
+        if (tb_font_size(e, &x, &y)) fix_text_height(e);
         bool fxOn = e->effect != FX_NONE;
-        if (fxOn) DrawRectangleRounded(fxb, 0.25f, 6, COL_ACCENT_LT);
-        if (ui_button(fxb, "Efectos", fxOn ? BTN_GHOST : BTN_NORMAL)) open_popup(POP_EFFECT, fxb);
-        if (fxOn) ui_text_center("Efectos", fxb, 17, COL_ACCENT);
-        x += 96;
-        const char *al[3] = { "Izq.", "Centro", "Der." };
-        float aw[3] = { 48, 64, 48 };
-        for (int i = 0; i < 3; i++) {
-            Rectangle b = { x, y + 10, aw[i], 36 };
-            bool act = e->align == i;
-            if (act) DrawRectangleRounded(b, 0.25f, 6, COL_ACCENT_LT);
-            if (ui_button(b, al[i], act ? BTN_GHOST : BTN_GHOST)) { begin_change(); e->align = i; }
-            if (act) ui_text_center(al[i], b, 17, COL_ACCENT);
-            x += aw[i] + 2;
-        }
-        x += 10;
-        tb_fit(&x, &y, 96);
+        if (tb_icon(&x, &y, IC_TEXTFX, "Efectos de texto", "Sombra, contorno, relieve, neón...", fxOn || A.popup == POP_EFFECT)) open_popup(POP_EFFECT, g_tbLast);
+        static const int aic[3] = { IC_ALIGN_L, IC_ALIGN_C, IC_ALIGN_R };
+        static const char *an[3] = { "Alinear a la izquierda", "Centrar", "Alinear a la derecha" };
+        for (int i = 0; i < 3; i++)
+            if (tb_icon(&x, &y, aic[i], an[i], NULL, e->align == i)) { begin_change(); e->align = i; }
         float ls0 = e->letterSpacing;
-        x = tb_slider(6, "Espacio letras", x, y, 96, &e->letterSpacing, -0.05f, 0.6f);
+        x = tb_slider(6, IC_SPACING, "Espacio entre letras", NULL, x, &y, 80, &e->letterSpacing, -0.05f, 0.6f);
         if (e->letterSpacing != ls0) fix_text_height(e);
     }
-    tb_fit(&x, &y, 14 + 110);
     x = tb_divider(x, y);
-    x = tb_slider(4, "Transparencia", x, y, 110, &e->opacity, 0.05f, 1);
-    if (e->type == EL_IMAGE && !e->locked) {
-        tb_fit(&x, &y, 14 + 140);
-        x = tb_divider(x, y);
-        Rectangle wb = { x, y + 10, 140, 36 };
-        if (ui_button(wb, A.wand ? "Terminar" : "Lápiz mágico", A.wand ? BTN_PRIMARY : BTN_NORMAL)) {
-            A.wand = !A.wand;
-            A.fixText = false;
-            if (A.wand) toast("Toca un dibujo, o rodéalo arrastrando, para separarlo del fondo");
-        }
-        x += 150;
-        tb_fit(&x, &y, 210);
-        Rectangle fb2 = { x, y + 10, 210, 36 };
-        bool ocrOn = A.ocrMode && A.ocrElem == A.sel;
-        if (ui_button(fb2, ocrOn ? "Terminar" : "Editar textos de la imagen", ocrOn ? BTN_PRIMARY : BTN_NORMAL)) {
-            A.wand = false;
-            A.fixText = false;
-            if (ocrOn) A.ocrMode = false;
-            else if (A.ocrMode == false && A.ocrAsset == e->asset && A.ocrElem == A.sel && g_ocrNB > 0) A.ocrMode = true;
-            else {
-                toast("Leyendo los textos de la imagen... (tarda unos segundos)");
-                A.ocrPending = 2;
-            }
-        }
-        x += 224;
-        if (A.wand || A.fixText) {
-            tb_fit(&x, &y, 124);
-            tb_label("Parecido al fondo", x, y);
-            ui_slider(5, (Rectangle){ x + 4, y + 30, 120 - 8, 12 }, &A.wandTol, 0, 1);
-            x += 134;
-        }
-    }
+    x = tb_slider(4, IC_OPACITY, "Transparencia", "Más a la izquierda, se ve más lo de detrás", x, &y, 80, &e->opacity, 0.05f, 1);
 
     // Botones de la derecha: si no caben al lado, en una fila nueva
-    float need = 76 + (e->locked ? 118 : 92) + 88 + 72 + 80 + 5 * 6;
-    if (x + need > g_tbRight) { x = g_tbLeft; y += TOOLBAR_H; g_tbRowsNow++; }
-    float bx = tb.x + tb.width - 16;
-    struct { const char *label; int id; float w; } btns[] = {
-        { "Borrar", 0, 76 }, { e->locked ? "Desbloquear" : "Bloquear", 1, e->locked ? 118 : 92 },
-        { "Duplicar", 2, 88 }, { "Detrás", 3, 72 }, { "Delante", 4, 80 },
-    };
-    for (int i = 0; i < 5; i++) {
-        bx -= btns[i].w;
-        if (bx < x) break;
-        Rectangle b = { bx, y + 10, btns[i].w, 36 };
-        if (ui_button(b, btns[i].label, btns[i].id == 0 ? BTN_DANGER : BTN_GHOST)) {
-            switch (btns[i].id) {
-            case 0: cmd_delete(); break;
-            case 1: begin_change(); e->locked = !e->locked; break;
-            case 2: cmd_duplicate(); break;
-            case 3: cmd_layer(-1); break;
-            case 4: cmd_layer(1); break;
-            }
-        }
-        bx -= 6;
+    static const int ics[5] = { IC_FRONT, IC_BACK, IC_DUPLICATE, IC_LOCK, IC_DELETE };
+    int icsNow[5] = { IC_FRONT, IC_BACK, IC_DUPLICATE, e->locked ? IC_UNLOCK : IC_LOCK, IC_DELETE };
+    (void)ics;
+    const char *tips[5] = { "Traer delante", "Llevar detrás", "Duplicar (Ctrl+D)", e->locked ? "Desbloquear" : "Bloquear", "Borrar (Supr)" };
+    const char *descs[5] = { "Pone esto encima de lo demás", "Pone esto debajo de lo demás", "Hace una copia",
+                             e->locked ? "Deja que se pueda mover otra vez" : "Que no se mueva sin querer", "Quita esto del diseño" };
+    int p;
+    tb_right_buttons(x, &y, 5, icsNow, tips, descs, &p);
+    switch (p) {
+    case 0: cmd_layer(1); break;
+    case 1: cmd_layer(-1); break;
+    case 2: cmd_duplicate(); break;
+    case 3: begin_change(); e->locked = !e->locked; break;
+    case 4: cmd_delete(); break;
+    default: break;
     }
 }
 
@@ -5313,6 +5558,14 @@ static void test_img_tools(const char *dir, int frame)
 {
     const char *a = getenv("LIENZO_TEST_IMG1"), *b = getenv("LIENZO_TEST_IMG2");
     char p[1200];
+    // LIENZO_TEST_TIP="x,y": deja el ratón quieto ahí para ver la ayuda del botón
+    const char *tip = getenv("LIENZO_TEST_TIP");
+    int tx, ty;
+    if (tip && frame > 5 && sscanf(tip, "%d,%d", &tx, &ty) == 2) {
+        SetMousePosition((int)(tx * ui_scale()), (int)(ty * ui_scale()));
+        if (frame == 70) { test_shot(dir, "ayuda"); A.quit = true; }
+        if (frame > 5) { if (frame == 6) { /* fall through a la preparación */ } else return; }
+    }
     switch (frame) {
     case 5:
         new_document(1600, 1000);
@@ -5686,6 +5939,7 @@ int main(int argc, char **argv)
         }
         draw_modal();
         draw_toast();
+        ui_draw_tooltip();
         EndDrawing();
 
         update_title();
