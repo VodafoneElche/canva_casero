@@ -1952,6 +1952,24 @@ static int run_ocr(Image src, int x0, int y0, int x1, int y1, OcrLine *lines, in
     int tw = nx == 1 ? rw : (rw + (nx - 1) * OVER + nx - 1) / nx;
     int th = ny == 1 ? rh : (rh + (ny - 1) * OVER + ny - 1) / ny;
     int ntiles = nx * ny;
+    // Fondo para lo transparente: blanco, salvo que las letras sean claras (por ejemplo, la
+    // parte blanca de un dibujo SVG por colores): entonces negro, o no se verían
+    unsigned char flat = 255;
+    {
+        Image tmp = ImageFromImage(src, (Rectangle){ (float)x0, (float)y0, (float)rw, (float)rh });
+        ImageFormat(&tmp, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+        const unsigned char *q = (const unsigned char *)tmp.data;
+        long clear = 0, ink = 0;
+        double lum = 0;
+        for (int i = 0; i < tmp.width * tmp.height; i++) {
+            if (q[i * 4 + 3] < 40) { clear++; continue; }
+            if (q[i * 4 + 3] < 200) continue;
+            lum += 0.299 * q[i * 4] + 0.587 * q[i * 4 + 1] + 0.114 * q[i * 4 + 2];
+            ink++;
+        }
+        if (clear > (long)tmp.width * tmp.height / 20 && ink > 0 && lum / ink > 150) flat = 0;
+        UnloadImage(tmp);
+    }
     static char paths[24][1200];
     const char *pp[24];
     int tx0[24], ty0[24], tx1[24], ty1[24];
@@ -1979,7 +1997,7 @@ static int run_ocr(Image src, int x0, int y0, int x1, int y1, OcrLine *lines, in
             unsigned char *px = (unsigned char *)crop.data;
             for (int q = 0; q < crop.width * crop.height; q++) {
                 float a = px[q * 4 + 3] / 255.0f;
-                for (int c = 0; c < 3; c++) px[q * 4 + c] = (unsigned char)(px[q * 4 + c] * a + 255 * (1 - a));
+                for (int c = 0; c < 3; c++) px[q * 4 + c] = (unsigned char)(px[q * 4 + c] * a + flat * (1 - a));
                 px[q * 4 + 3] = 255;
             }
 #if defined(_WIN32)
