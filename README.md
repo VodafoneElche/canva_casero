@@ -30,6 +30,9 @@ sin internet en **Windows 10 y 11 (64 bits)**.
 - **Color de fondo**: paleta completa y selector libre de color, igual que en el texto.
 - **Dibujos**: 140 dibujos de colores en 10 temas (fiestas, amor, animales, comida, Navidad...).
   También se pueden abrir dibujos **SVG**, **EPS** y **AI** propios, por ejemplo los de vector4free.com o vecteezy.com.
+  En la pestaña **Mis dibujos** eliges la carpeta donde los guardas (también valen los `.zip` tal cual se descargan)
+  y salen con miniatura, un tema por subcarpeta. Se leen del ordenador: no se copian al programa ni se suben a ningún
+  sitio, porque la licencia de esas webs no deja repartirlos.
   Al abrir un SVG puedes elegir: **entero**, **por partes** (cada bloque del dibujo es una
   capa que se mueve y se borra por separado) o **por partes y colores** (además, cada color
   es una capa a la que se le puede cambiar el color). Se respetan los recortes de Illustrator.
@@ -64,7 +67,7 @@ sin internet en **Windows 10 y 11 (64 bits)**.
 
 1. Descarga el instalador de la última versión en
    [Releases](https://github.com/VodafoneElche/canva_casero/releases/latest).
-2. Ejecuta `LienzoCasero-0.14.0-instalador.exe`.
+2. Ejecuta `LienzoCasero-0.15.0-instalador.exe`.
 3. Windows puede avisar con "Windows protegió su PC" porque el programa no está firmado:
    pulsa **Más información** y luego **Ejecutar de todas formas**.
 
@@ -147,6 +150,8 @@ cmake -B build && cmake --build build && ./build/LienzoCasero
 | `src/ui.c` | Botones, deslizadores y casillas de texto |
 | `src/svg.c` | Leer SVG y separarlos en partes |
 | `src/eps.c` | Leer dibujos EPS (y .ai antiguos) y pasarlos a SVG |
+| `src/mydraw.c` | "Mis dibujos": leer la carpeta de dibujos propios y hacer las miniaturas en segundo plano |
+| `src/zipread.c` | Leer archivos .zip (para los dibujos que vienen comprimidos) |
 | `src/update.c` | Buscar en GitHub si hay una versión nueva y bajar el instalador |
 | `src/pdf.c` | Leer PDF y sacar sus imágenes, formas y textos |
 | `src/magic.c` | Lápiz mágico y corregir texto |

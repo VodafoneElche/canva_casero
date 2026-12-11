@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(LienzoCasero VERSION 0.14.0 LANGUAGES C)
+project(LienzoCasero VERSION 0.15.0 LANGUAGES C)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -40,6 +40,7 @@ set(SOURCES
     src/templates.c
     src/platform.c
     src/svg.c src/magic.c src/pdf.c src/eps.c src/update.c src/jpeg.c
+    src/zipread.c src/mydraw.c
 )
 # nanosvg es código de otra persona: sin avisos
 set_source_files_properties(src/svg.c src/jpeg.c PROPERTIES COMPILE_OPTIONS "-w")
@@ -75,8 +76,10 @@ option(LIENZO_TESTS "Compilar el modo de pruebas automáticas" OFF)
 if(LIENZO_TESTS)
     target_compile_definitions(LienzoCasero PRIVATE LIENZO_TESTS)
     # Herramienta para ver qué piezas salen de un PDF
-    add_executable(pdfdump tests/pdfdump.c src/pdf.c src/magic.c src/svg.c)
+    add_executable(pdfdump tests/pdfdump.c src/pdf.c src/magic.c src/svg.c src/platform.c)
     target_link_libraries(pdfdump raylib)
+    add_executable(mydrawtest tests/mydrawtest.c src/mydraw.c src/zipread.c src/svg.c src/eps.c src/pdf.c src/magic.c src/platform.c)
+    target_link_libraries(mydrawtest raylib m pthread)
     add_executable(eps2svg tests/eps2svg.c src/eps.c)
     target_link_libraries(eps2svg m)
 endif()

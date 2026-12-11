@@ -13,6 +13,7 @@
 #include "eps.h"
 #include "update.h"
 #include "svg.h"
+#include "mydraw.h"
 #include "templates.h"
 #include "ui.h"
 
@@ -3598,6 +3599,7 @@ static bool menu_item(Rectangle r, const char *label, const char *hint)
 static const float UI_SIZES[3] = { 1.0f, 1.25f, 1.5f };
 static const char *UI_SIZE_NAMES[3] = { "Normal", "Grande", "Muy grande" };
 static int g_uiSize = 1;   // por defecto, grande: se lee mejor
+static char g_myFolder[1024];   // carpeta de "Mis dibujos" (vacía = sin elegir)
 
 static void settings_path(char *out, int max)
 {
@@ -3626,19 +3628,26 @@ static void load_settings(void)
     int size = 0;
     unsigned char *d = plat_read_file(p, &size);
     if (!d) return;
-    char buf[256] = { 0 };
-    memcpy(buf, d, size < 255 ? size : 255);
+    char buf[2048] = { 0 };
+    memcpy(buf, d, size < 2047 ? size : 2047);
     free(d);
     int v;
     const char *k = strstr(buf, "tamano ");
     if (k && sscanf(k + 7, "%d", &v) == 1 && v >= 0 && v < 3) g_uiSize = v;
+    k = strstr(buf, "midibujos ");
+    if (k) {
+        k += 10;
+        int n = 0;
+        while (k[n] && k[n] != '\n' && k[n] != '\r' && n < (int)sizeof(g_myFolder) - 1) { g_myFolder[n] = k[n]; n++; }
+        g_myFolder[n] = 0;
+    }
 }
 
 static void save_settings(void)
 {
-    char p[1200], buf[64];
+    char p[1200], buf[1200];
     settings_path(p, sizeof(p));
-    snprintf(buf, sizeof(buf), "tamano %d\n", g_uiSize);
+    snprintf(buf, sizeof(buf), "tamano %d\n%s%s%s", g_uiSize, g_myFolder[0] ? "midibujos " : "", g_myFolder, g_myFolder[0] ? "\n" : "");
     plat_write_file(p, buf, (int)strlen(buf));
 }
 
@@ -4780,13 +4789,152 @@ static void add_clip(int i)
     }
 }
 
+// ------------------------------------------------------------------ Mis dibujos
+// Los dibujos propios de una carpeta del ordenador (los de vecteezy, vector4free...).
+// No se pueden incluir en el programa por su licencia: se leen de esa carpeta y no se suben.
+
+static MyLibrary *g_myLib;
+static bool g_myScanned;
+static int g_clipTab;   // 0 = incluidos, 1 = mis dibujos
+
+static void mydraw_rescan(void)
+{
+    // Las miniaturas de la biblioteca anterior se quitan de la tarjeta gráfica
+    if (g_myLib) {
+        for (int i = 0; i < g_myLib->count; i++)
+            if (g_myLib->items[i].state == MYD_SHOWN) { UnloadTexture(g_myLib->items[i].tex); g_myLib->items[i].tex.id = 0; }
+    }
+    g_myLib = g_myFolder[0] ? mydraw_scan(g_myFolder) : NULL;
+    g_myScanned = true;
+    mydraw_set_library(g_myLib);
+}
+
+static void cmd_pick_my_folder(void)
+{
+    const char *p = plat_pick_folder("Elige la carpeta donde guardas tus dibujos");
+    if (!p) return;
+    snprintf(g_myFolder, sizeof(g_myFolder), "%s", p);
+    save_settings();
+    mydraw_rescan();
+    if (!g_myLib) toast("En esa carpeta no hay dibujos SVG, EPS, AI ni .zip");
+    else {
+        char m[120];
+        snprintf(m, sizeof(m), "%d dibujos en %d temas", g_myLib->count, g_myLib->catCount);
+        toast(m);
+    }
+}
+
+static void add_my_drawing(int i)
+{
+    char path[1400];
+    if (!mydraw_prepare(&g_myLib->items[i], path, sizeof(path))) {
+        plat_message(APP_NAME, "No se ha podido abrir ese dibujo. Puede que el .zip esté dañado o no traiga ningún SVG, EPS o AI.");
+        return;
+    }
+    if (IsFileExtension(path, ".svg;.SVG")) ask_svg(path, doc_center());
+    else import_vector(path, doc_center());
+}
+
+static float panel_my_drawings(float x, float y, float w)
+{
+    if (!g_myScanned) mydraw_rescan();
+    if (!g_myFolder[0] || !g_myLib) {
+        ui_text_bold("Tus dibujos, a mano", x, y, 17, COL_TEXT);
+        y += 30;
+        const char *lines[] = {
+            "Elige la carpeta donde guardas los dibujos",
+            "que descargas (SVG, EPS, AI o .zip).",
+            "Cada subcarpeta sale como un tema.",
+            "",
+            "Se leen de tu ordenador: no se copian",
+            "al programa ni se suben a internet.",
+        };
+        for (int i = 0; i < 6; i++) { ui_text(lines[i], x, y, 15, COL_MUTED); y += 20; }
+        y += 10;
+        if (g_myFolder[0] && !g_myLib) {
+            ui_text("No encuentro dibujos en la carpeta:", x, y, 14, COL_DANGER);
+            ui_text_fit(GetFileName(g_myFolder), x, y + 18, w, 14, COL_DANGER);
+            y += 44;
+        }
+        if (ui_button((Rectangle){ x, y, w, 42 }, "Elegir mi carpeta de dibujos", BTN_PRIMARY)) cmd_pick_my_folder();
+        return y + 60;
+    }
+
+    char info[200];
+    snprintf(info, sizeof(info), "%d dibujos en \"%s\"", g_myLib->count, GetFileName(g_myFolder));
+    ui_text_fit(info, x, y, w, 15, COL_MUTED);
+    y += 24;
+    float bw = (w - 8) / 2;
+    Rectangle bChange = { x, y, bw, 34 }, bReload = { x + bw + 8, y, bw, 34 };
+    if (ui_button(bChange, "Cambiar carpeta", BTN_NORMAL)) cmd_pick_my_folder();
+    ui_tooltip(bChange, "Cambiar carpeta", "Elige otra carpeta con tus dibujos");
+    if (ui_button(bReload, "Volver a mirar", BTN_NORMAL)) {
+        mydraw_rescan();
+        if (g_myLib) { char m[80]; snprintf(m, sizeof(m), "%d dibujos", g_myLib->count); toast(m); }
+    }
+    ui_tooltip(bReload, "Volver a mirar", "Por si has añadido o quitado dibujos de la carpeta");
+    y += 46;
+    if (!g_myLib) return y;
+
+    int cols = 3;   // miniaturas grandes: se ven mejor
+    float gap = 8, cs = (w - gap * (cols - 1)) / cols;
+    int uploads = 4;   // miniaturas que se suben a la tarjeta gráfica en cada vuelta
+    for (int c = 0; c < g_myLib->catCount; c++) {
+        int first = g_myLib->catStart[c], last = g_myLib->catStart[c + 1];
+        y = section_title(g_myLib->catTitle[c], x, y);
+        for (int i = first; i < last; i++) {
+            int k = i - first;
+            Rectangle cell = { x + (k % cols) * (cs + gap), y + (k / cols) * (cs + gap), cs, cs };
+            if (cell.y > ui_sh() || cell.y + cell.height < TOPBAR_H + TOOLBAR_H * g_tbRows) continue;
+            MyDrawing *it = &g_myLib->items[i];
+            if (it->state == MYD_NONE) it->state = MYD_WANTED;
+            if (it->state == MYD_READY && uploads > 0) {
+                uploads--;
+                it->tex = LoadTextureFromImage(it->img);
+                SetTextureFilter(it->tex, TEXTURE_FILTER_BILINEAR);
+                UnloadImage(it->img);
+                it->img = (Image){ 0 };
+                it->state = MYD_SHOWN;
+            }
+            bool hover = ui_hover(cell);
+            DrawRectangleRounded(cell, 0.14f, 6, hover ? COL_ACCENT_LT : COL_HOVER);
+            if (it->state == MYD_SHOWN && it->tex.id) {
+                Texture2D t = it->tex;
+                float s = (cs - 10) / fmaxf(t.width, t.height);
+                Rectangle dst = { cell.x + (cs - t.width * s) / 2, cell.y + (cs - t.height * s) / 2, t.width * s, t.height * s };
+                DrawTexturePro(t, (Rectangle){ 0, 0, (float)t.width, (float)t.height }, dst, (Vector2){ 0 }, 0, WHITE);
+            } else if (it->state == MYD_FAILED) {
+                ui_text_center(it->kind, cell, 15, COL_MUTED);
+            } else {
+                ui_text_center("...", cell, 18, COL_MUTED);
+            }
+            ui_tooltip(cell, it->title, "Pulsa para añadirlo al diseño");
+            if (hover && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) add_my_drawing(i);
+        }
+        y += ((last - first + cols - 1) / cols) * (cs + gap) + 12;
+    }
+    ui_text("Solo para uso en casa: respeta la licencia", x, y, 13, COL_MUTED);
+    ui_text("de la web de donde los descargaste.", x, y + 17, 13, COL_MUTED);
+    return y + 44;
+}
+
 static float panel_clipart(float x, float y, float w)
 {
     clipart_init();
+    // Pestañas: los que trae el programa y los de tu carpeta
+    float tw = (w - 6) / 2;
+    Rectangle t0 = { x, y, tw, 38 }, t1 = { x + tw + 6, y, tw, 38 };
+    if (ui_button(t0, "Incluidos", g_clipTab == 0 ? BTN_PRIMARY : BTN_NORMAL)) { g_clipTab = 0; A.panelScroll = 0; }
+    ui_tooltip(t0, "Incluidos", "Dibujos que vienen con el programa");
+    if (ui_button(t1, "Mis dibujos", g_clipTab == 1 ? BTN_PRIMARY : BTN_NORMAL)) { g_clipTab = 1; A.panelScroll = 0; }
+    ui_tooltip(t1, "Mis dibujos", "Los dibujos de tu carpeta (vecteezy, vector4free...)");
+    y += 50;
+    if (g_clipTab == 1) return panel_my_drawings(x, y, w);
+
     if (ui_button((Rectangle){ x, y, w, 42 }, "Abrir un dibujo SVG, EPS o AI", BTN_NORMAL)) cmd_upload_image();
     y += 48;
-    ui_text("Por ejemplo, los que descargues de", x, y, 14, COL_MUTED);
-    ui_text("vector4free o vecteezy, para uso en casa.", x, y + 18, 14, COL_MUTED);
+    ui_text("Para tenerlos siempre a mano, guárdalos", x, y, 14, COL_MUTED);
+    ui_text("en una carpeta y mira \"Mis dibujos\".", x, y + 18, 14, COL_MUTED);
     y += 48;
     if (g_clipCount == 0) {
         ui_text("No se encuentra la carpeta \"dibujos\".", x, y, 15, COL_MUTED);
@@ -5632,6 +5780,23 @@ static void test_step(const char *dir, int frame)
 {
     char p[1200];
     if (getenv("LIENZO_TEST_IMG1")) { test_img_tools(dir, frame); return; }
+    if (getenv("LIENZO_TEST_MYDIR")) {
+        // "Mis dibujos": la carpeta de pruebas, el panel y añadir dibujos
+        switch (frame) {
+        case 3: snprintf(g_myFolder, sizeof(g_myFolder), "%s", getenv("LIENZO_TEST_MYDIR")); A.panel = PANEL_CLIPART; A.panelOpen = true; g_clipTab = 1; break;
+        case 120: test_shot(dir, "mis01_panel"); break;
+        case 121: A.panelScroll = 700; break;
+        case 130: test_shot(dir, "mis02_bajando"); A.panelScroll = 0; break;
+        case 131: for (int i = 0; g_myLib && i < g_myLib->count; i++) if (strstr(g_myLib->items[i].title, "Lighthouse")) { add_my_drawing(i); break; } break;
+        case 136: test_shot(dir, "mis03_pregunta"); A.modal = MODAL_NONE; { int id = asset_load_file(A.svgPath); add_image_asset(id, doc_center()); } break;
+        case 140: for (int i = 0; g_myLib && i < g_myLib->count; i++) if (strstr(g_myLib->items[i].title, "Trampoline")) { add_my_drawing(i); break; } break;
+        case 150: test_shot(dir, "mis04_anadidos"); break;
+        case 151: g_myFolder[0] = 0; mydraw_rescan(); break;
+        case 156: test_shot(dir, "mis05_sin_carpeta"); g_clipTab = 0; break;
+        case 160: test_shot(dir, "mis06_incluidos"); A.quit = true; break;
+        }
+        return;
+    }
     switch (frame) {
     case 20: test_shot(dir, "01_inicio"); break;
     case 22: if (g_templateCount > 0) open_template(0); break;
