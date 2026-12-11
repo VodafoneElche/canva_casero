@@ -295,6 +295,46 @@ static int extract_box(Image src, int x0, int y0, int x1, int y1, float toleranc
     if (bw < 4 || bh < 4) { UnloadImage(img); return 0; }
     Px *p = (Px *)img.data;
 
+    // Recuadro sobre fondo transparente (por ejemplo, una parte de un dibujo SVG separado por
+    // colores): lo que se ve es el dibujo y lo de alrededor no hay que rellenarlo, se deja
+    // transparente
+    {
+        int edge = 0, clear = 0;
+        for (int x = 0; x < bw; x++) { edge += 2; clear += (p[y0 * W + x0 + x].a < 40) + (p[y1 * W + x0 + x].a < 40); }
+        for (int y = 0; y < bh; y++) { edge += 2; clear += (p[(y0 + y) * W + x0].a < 40) + (p[(y0 + y) * W + x1].a < 40); }
+        if (clear * 10 >= edge * 6) {
+            int ax0 = bw, ay0 = bh, ax1 = -1, ay1 = -1;
+            double sr = 0, sg = 0, sb = 0, sw = 0;
+            for (int y = 0; y < bh; y++)
+                for (int x = 0; x < bw; x++) {
+                    Px c = p[(y0 + y) * W + x0 + x];
+                    if (c.a < 128) continue;
+                    if (x < ax0) ax0 = x;
+                    if (x > ax1) ax1 = x;
+                    if (y < ay0) ay0 = y;
+                    if (y > ay1) ay1 = y;
+                    if (c.a >= 200) { sr += c.r; sg += c.g; sb += c.b; sw += 1; }
+                }
+            if (ax1 < 0) { UnloadImage(img); return 0; }
+            ax0 = ax0 > 1 ? ax0 - 2 : 0; ay0 = ay0 > 1 ? ay0 - 2 : 0;
+            ax1 = ax1 < bw - 2 ? ax1 + 2 : bw - 1; ay1 = ay1 < bh - 2 ? ay1 + 2 : bh - 1;
+            int pw = ax1 - ax0 + 1, ph = ay1 - ay0 + 1;
+            Px *out = (Px *)calloc((size_t)pw * ph, sizeof(Px));
+            for (int y = 0; y < ph; y++)
+                for (int x = 0; x < pw; x++) {
+                    Px *c = &p[(y0 + ay0 + y) * W + x0 + ax0 + x];
+                    out[y * pw + x] = *c;
+                    c->a = 0;
+                }
+            *part = (Image){ out, pw, ph, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+            *bx = x0 + ax0;
+            *by = y0 + ay0;
+            *rest = img;
+            if (mainColor) *mainColor = sw > 0 ? (Color){ (unsigned char)(sr / sw), (unsigned char)(sg / sw), (unsigned char)(sb / sw), 255 } : BLACK;
+            return 1;
+        }
+    }
+
     // Bordes del recuadro, suavizados
     Px *top = (Px *)malloc(sizeof(Px) * bw), *bot = (Px *)malloc(sizeof(Px) * bw);
     Px *lef = (Px *)malloc(sizeof(Px) * bh), *rig = (Px *)malloc(sizeof(Px) * bh);

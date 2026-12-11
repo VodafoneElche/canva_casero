@@ -8,7 +8,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.15.0"
+  !define VERSION "0.15.1"
 !endif
 !ifndef EXE
   !define EXE "..\build\LienzoCasero.exe"
