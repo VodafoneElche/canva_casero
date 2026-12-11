@@ -71,6 +71,12 @@ typedef struct {
     int variant;           // diseño de marcos, adornos y letreros
     float bend;            // curva del letrero (-1..1)
     Color textColor;       // color del texto del letrero
+    float brightness;      // imágenes: brillo (-1..1, 0 = como está)
+    float contrast;        // imágenes: contraste (-1..1)
+    float saturation;      // imágenes: color (-1 = blanco y negro, 1 = muy vivo)
+    float warmth;          // imágenes: calidez (-1 frío/azul .. 1 cálido/naranja)
+    float sharpness;       // imágenes: nitidez (-1 suave .. 1 nítida)
+    float vignette;        // imágenes: viñeta (bordes más oscuros; negativa = más claros)
     bool visible;
     bool locked;
     char text[TEXT_MAX];
@@ -100,6 +106,8 @@ extern int g_assetCount;
 int asset_add_image(Image img);                       // devuelve índice o -1
 int asset_add_png(const unsigned char *data, int size);
 int asset_load_file(const char *path);                 // png/jpg/... desde disco
+int asset_add_image_unique(Image img);                // como asset_add_image, pero siempre una nueva (para pintar en ella)
+void asset_replace_image(int id, Image img);          // cambia los píxeles de una imagen (tras usar el borrador)
 Texture2D asset_texture(int id);
 bool asset_opaque_at(int id, float u, float v);   // u, v de 0 a 1
 

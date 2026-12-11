@@ -14,16 +14,19 @@ int g_assetCount = 0;
 
 // ------------------------------------------------------------------ Imágenes
 
+static bool g_noReuse = false;
+
 int asset_add_png(const unsigned char *data, int size)
 {
     if (g_assetCount >= MAX_ASSETS) return -1;
     // Si ya tenemos exactamente la misma imagen, reutilizarla
-    for (int i = 0; i < g_assetCount; i++) {
+    for (int i = 0; i < g_assetCount && !g_noReuse; i++) {
         if (g_assets[i].pngSize == size && memcmp(g_assets[i].png, data, size) == 0) return i;
     }
     Image img = LoadImageFromMemory(".png", data, size);
     if (img.data == NULL) return -1;
     Asset *a = &g_assets[g_assetCount];
+    memset(a, 0, sizeof(*a));
     a->png = (unsigned char *)malloc(size);
     memcpy(a->png, data, size);
     a->pngSize = size;
@@ -74,6 +77,40 @@ int asset_add_image(Image img)
     int id = asset_add_png(png, size);
     MemFree(png);
     return id;
+}
+
+int asset_add_image_unique(Image img)
+{
+    g_noReuse = true;
+    int id = asset_add_image(img);
+    g_noReuse = false;
+    return id;
+}
+
+void asset_replace_image(int id, Image img)
+{
+    if (id < 0 || id >= g_assetCount || img.data == NULL) return;
+    Image copy = ImageCopy(img);
+    ImageFormat(&copy, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    int size = 0;
+    unsigned char *png = ExportImageToMemory(copy, ".png", &size);
+    UnloadImage(copy);
+    if (!png) return;
+    // La añadimos como nueva al final y la pasamos a su sitio
+    g_noReuse = true;
+    int tmp = asset_add_png(png, size);
+    g_noReuse = false;
+    MemFree(png);
+    if (tmp < 0) return;
+    Asset *a = &g_assets[id];
+    bool hidden = a->hidden;
+    free(a->png);
+    free(a->mask);
+    UnloadTexture(a->tex);
+    *a = g_assets[tmp];
+    a->hidden = hidden;
+    memset(&g_assets[tmp], 0, sizeof(Asset));
+    g_assetCount--;
 }
 
 int asset_load_file(const char *path)
@@ -533,6 +570,8 @@ bool doc_save(const Document *d, const char *path)
             str_add(&s, "\n", 1);
         } else if (e->type == EL_IMAGE) {
             if (e->tint) str_printf(&s, "tinte 1\n");
+            if (e->brightness != 0 || e->contrast != 0 || e->saturation != 0 || e->warmth != 0 || e->sharpness != 0 || e->vignette != 0)
+                str_printf(&s, "ajuste %.3f %.3f %.3f %.3f %.3f %.3f\n", e->brightness, e->contrast, e->saturation, e->warmth, e->sharpness, e->vignette);
             if (e->text[0]) {
                 str_printf(&s, "texto ");
                 escape_text(&s, e->text);
@@ -630,6 +669,13 @@ bool doc_load(Document *d, const char *path)
             tmp->el[tmp->count - 1].letterSpacing = (float)atof(line + 10);
         } else if (strncmp(line, "interlineado ", 13) == 0 && tmp->count > 0) {
             tmp->el[tmp->count - 1].lineSpacing = (float)atof(line + 13);
+        } else if (strncmp(line, "ajuste ", 7) == 0 && tmp->count > 0) {
+            Element *le3 = &tmp->el[tmp->count - 1];
+            float b = 0, c = 0, sa = 0, wa = 0, sh = 0, vi = 0;
+            if (sscanf(line + 7, "%f %f %f %f %f %f", &b, &c, &sa, &wa, &sh, &vi) >= 2) {
+                le3->brightness = b; le3->contrast = c; le3->saturation = sa;
+                le3->warmth = wa; le3->sharpness = sh; le3->vignette = vi;
+            }
         } else if (strncmp(line, "tinte ", 6) == 0 && tmp->count > 0) {
             tmp->el[tmp->count - 1].tint = atoi(line + 6) != 0;
         } else if (strncmp(line, "texto ", 6) == 0 && tmp->count > 0) {

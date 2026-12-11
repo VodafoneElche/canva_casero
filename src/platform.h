@@ -11,7 +11,8 @@ typedef enum {
     FILE_KIND_DESIGN,   // .lienzo
     FILE_KIND_PNG,
     FILE_KIND_PDF,
-    FILE_KIND_FONT      // .ttf / .otf
+    FILE_KIND_FONT,     // .ttf / .otf
+    FILE_KIND_JPG
 } FileKind;
 
 // Devuelven NULL si el usuario cancela. La cadena es estática (copiarla si hace falta).
@@ -41,6 +42,7 @@ bool plat_ocr(const char *const *paths, int count, char *out, int max);
 bool plat_download(const char *url, const char *path);
 // Abre un archivo con su programa (un instalador .exe se ejecuta)
 bool plat_run_file(const char *path);
+bool plat_run_file_args(const char *path, const char *args);   // con parámetros (p. ej. "/S")
 
 void plat_message(const char *title, const char *msg);
 // 1 = sí, 0 = no, -1 = cancelar

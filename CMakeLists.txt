@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(LienzoCasero VERSION 0.12.0 LANGUAGES C)
+project(LienzoCasero VERSION 0.13.0 LANGUAGES C)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -39,10 +39,10 @@ set(SOURCES
     src/ui.c
     src/templates.c
     src/platform.c
-    src/svg.c src/magic.c src/pdf.c src/eps.c src/update.c
+    src/svg.c src/magic.c src/pdf.c src/eps.c src/update.c src/jpeg.c
 )
 # nanosvg es código de otra persona: sin avisos
-set_source_files_properties(src/svg.c PROPERTIES COMPILE_OPTIONS "-w")
+set_source_files_properties(src/svg.c src/jpeg.c PROPERTIES COMPILE_OPTIONS "-w")
 
 if(WIN32)
     # Icono y datos del programa (los usa Windows en el Explorador y la barra de tareas)
