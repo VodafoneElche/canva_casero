@@ -44,6 +44,18 @@ bool plat_download(const char *url, const char *path);
 bool plat_run_file(const char *path);
 bool plat_run_file_args(const char *path, const char *args);   // con parámetros (p. ej. "/S")
 
+// Elegir una carpeta. NULL si se cancela. Cadena estática.
+const char *plat_pick_folder(const char *title);
+// Lista las subcarpetas de una carpeta (sin "." ni ".."). Devuelve cuántas.
+int plat_list_subdirs(const char *dir, char (*names)[260], int max);
+// Hace fn(arg) en segundo plano. false si no se ha podido.
+bool plat_start_thread(void (*fn)(void *), void *arg);
+void plat_sleep_ms(int ms);
+// Cerrojo para que dos hilos no usen lo mismo a la vez
+void *plat_mutex_new(void);
+void plat_mutex_lock(void *m);
+void plat_mutex_unlock(void *m);
+
 void plat_message(const char *title, const char *msg);
 // 1 = sí, 0 = no, -1 = cancelar
 int plat_ask_yes_no_cancel(const char *title, const char *msg);

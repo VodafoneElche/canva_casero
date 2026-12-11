@@ -296,6 +296,70 @@ bool plat_run_file_args(const char *path, const char *args)
     return r > 32;
 }
 
+const char *plat_pick_folder(const char *title)
+{
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    wchar_t *wtitle = to_wide(title);
+    BROWSEINFOW bi = {0};
+    bi.hwndOwner = GetActiveWindow();
+    bi.lpszTitle = wtitle;
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+    free(wtitle);
+    if (!pidl) return NULL;
+    wchar_t w[MAX_PATH * 2] = {0};
+    BOOL ok = SHGetPathFromIDListW(pidl, w);
+    CoTaskMemFree(pidl);
+    if (!ok || !w[0]) return NULL;
+    from_wide(w, g_path, sizeof(g_path));
+    return g_path;
+}
+
+int plat_list_subdirs(const char *dir, char (*names)[260], int max)
+{
+    char pattern[1100];
+    snprintf(pattern, sizeof(pattern), "%s\\*", dir);
+    wchar_t *w = to_wide(pattern);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(w, &fd);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int n = 0;
+    do {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && n < max &&
+            wcscmp(fd.cFileName, L".") != 0 && wcscmp(fd.cFileName, L"..") != 0) {
+            from_wide(fd.cFileName, names[n], 260);
+            n++;
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return n;
+}
+
+typedef struct { void (*fn)(void *); void *arg; } ThreadStart;
+static DWORD WINAPI thread_entry(LPVOID p)
+{
+    ThreadStart ts = *(ThreadStart *)p;
+    free(p);
+    ts.fn(ts.arg);
+    return 0;
+}
+
+bool plat_start_thread(void (*fn)(void *), void *arg)
+{
+    ThreadStart *ts = (ThreadStart *)malloc(sizeof(ThreadStart));
+    ts->fn = fn; ts->arg = arg;
+    HANDLE h = CreateThread(NULL, 0, thread_entry, ts, 0, NULL);
+    if (!h) { free(ts); return false; }
+    CloseHandle(h);
+    return true;
+}
+
+void plat_sleep_ms(int ms) { Sleep(ms); }
+void *plat_mutex_new(void) { CRITICAL_SECTION *c = (CRITICAL_SECTION *)malloc(sizeof(CRITICAL_SECTION)); InitializeCriticalSection(c); return c; }
+void plat_mutex_lock(void *m) { EnterCriticalSection((CRITICAL_SECTION *)m); }
+void plat_mutex_unlock(void *m) { LeaveCriticalSection((CRITICAL_SECTION *)m); }
+
 void plat_message(const char *title, const char *msg)
 {
     wchar_t *t = to_wide(title), *m = to_wide(msg);
@@ -319,6 +383,7 @@ int plat_ask_yes_no_cancel(const char *title, const char *msg)
 #include <sys/stat.h>
 #include <dirent.h>
 #include <unistd.h>
+#include <pthread.h>
 
 static char g_path[4096];
 
@@ -476,6 +541,58 @@ bool plat_run_file_args(const char *path, const char *args)
     (void)args;
     return plat_run_file(path);
 }
+
+const char *plat_pick_folder(const char *title)
+{
+    char args[1024];
+    snprintf(args, sizeof(args), "--file-selection --directory --title='%s'", title);
+    return run_zenity(args);
+}
+
+int plat_list_subdirs(const char *dir, char (*names)[260], int max)
+{
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *e;
+    int n = 0;
+    while ((e = readdir(d)) && n < max) {
+        if (e->d_name[0] == '.') continue;
+        char full[2048];
+        snprintf(full, sizeof(full), "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (stat(full, &st) == 0 && S_ISDIR(st.st_mode)) {
+            strncpy(names[n], e->d_name, 259);
+            names[n][259] = 0;
+            n++;
+        }
+    }
+    closedir(d);
+    return n;
+}
+
+typedef struct { void (*fn)(void *); void *arg; } ThreadStart;
+static void *thread_entry(void *p)
+{
+    ThreadStart ts = *(ThreadStart *)p;
+    free(p);
+    ts.fn(ts.arg);
+    return NULL;
+}
+
+bool plat_start_thread(void (*fn)(void *), void *arg)
+{
+    ThreadStart *ts = (ThreadStart *)malloc(sizeof(ThreadStart));
+    ts->fn = fn; ts->arg = arg;
+    pthread_t t;
+    if (pthread_create(&t, NULL, thread_entry, ts) != 0) { free(ts); return false; }
+    pthread_detach(t);
+    return true;
+}
+
+void plat_sleep_ms(int ms) { usleep(ms * 1000); }
+void *plat_mutex_new(void) { pthread_mutex_t *m = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t)); pthread_mutex_init(m, NULL); return m; }
+void plat_mutex_lock(void *m) { pthread_mutex_lock((pthread_mutex_t *)m); }
+void plat_mutex_unlock(void *m) { pthread_mutex_unlock((pthread_mutex_t *)m); }
 
 void plat_message(const char *title, const char *msg)
 {

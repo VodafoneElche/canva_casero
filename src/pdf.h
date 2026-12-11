@@ -39,5 +39,7 @@ typedef struct {
 // pxPerPoint: píxeles por punto de PDF (150 ppp -> 150/72). page empieza en 0.
 bool pdf_import(const unsigned char *data, int size, int page, float pxPerPoint, PdfResult *out);
 void pdf_free(PdfResult *r);
+// Llamar una vez antes de usar pdf_import desde otro hilo
+void pdf_prepare_threads(void);
 
 #endif

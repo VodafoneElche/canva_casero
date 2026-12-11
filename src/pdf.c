@@ -2,6 +2,7 @@
 // No es un lector de PDF completo: entiende lo que suelen tener los diseños (objetos
 // comprimidos, imágenes JPG/PNG con transparencia, fuentes con tabla ToUnicode...).
 #include "pdf.h"
+#include "platform.h"
 #include "magic.h"
 
 #include <ctype.h>
@@ -1774,7 +1775,7 @@ static Obj inherited(Obj page, const char *key)
     return NULLOBJ;
 }
 
-bool pdf_import(const unsigned char *data, int size, int pageIndex, float pxPerPoint, PdfResult *out)
+static bool pdf_import_one(const unsigned char *data, int size, int pageIndex, float pxPerPoint, PdfResult *out)
 {
     memset(out, 0, sizeof(*out));
     if (size < 8 || memcmp(data, "%PDF", 4) != 0) return false;
@@ -1871,6 +1872,21 @@ bool pdf_import(const unsigned char *data, int size, int pageIndex, float pxPerP
     free(P.busy);
     memset(&P, 0, sizeof(P));
     arena_free();
+    return ok;
+}
+
+// El lector usa variables globales: de uno en uno (las miniaturas de "Mis dibujos" se hacen
+// en otro hilo mientras se puede abrir un PDF)
+static void *g_pdfLock = NULL;
+void pdf_prepare_threads(void) { if (!g_pdfLock) g_pdfLock = plat_mutex_new(); }
+
+bool pdf_import(const unsigned char *data, int size, int pageIndex, float pxPerPoint, PdfResult *out)
+{
+    void *lock = g_pdfLock;
+    if (!lock) return pdf_import_one(data, size, pageIndex, pxPerPoint, out);
+    plat_mutex_lock(lock);
+    bool ok = pdf_import_one(data, size, pageIndex, pxPerPoint, out);
+    plat_mutex_unlock(lock);
     return ok;
 }
 
